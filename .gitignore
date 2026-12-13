@@ -1,0 +1,23 @@
+# Zephyr build artifacts
+build/
+build-*/
+zephyrproject/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Credentials
+.env
+.env.*
+secrets.conf
+wifi_credentials.conf
+
+# Runtime databases
+*.db
+*.db-wal
+*.db-shm
+# VS Code
+.vscode/
