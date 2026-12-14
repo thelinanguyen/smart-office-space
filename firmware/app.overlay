@@ -4,4 +4,11 @@
     zephyr,user {
         pir-gpios = <&gpio0 27 GPIO_ACTIVE_HIGH>;
     };
+
+    ultrasonic: ultrasonic {
+        compatible = "hc-sr04";
+        trigger-gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
+        echo-gpios = <&gpio0 26 GPIO_ACTIVE_HIGH>;
+        status = "okay";
+    };
 };

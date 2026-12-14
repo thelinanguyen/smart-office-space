@@ -1,37 +1,39 @@
 #include <zephyr/kernel.h>
-#include <zephyr/drivers/gpio.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/sensor.h>
 #include <zephyr/sys/printk.h>
 
-static const struct gpio_dt_spec pir =
-    GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), pir_gpios);
+static const struct device *ultrasonic =
+    DEVICE_DT_GET(DT_NODELABEL(ultrasonic));
 
 int main(void)
 {
-    if (!gpio_is_ready_dt(&pir)) {
-        printk("GPIO device not ready\n");
+    struct sensor_value distance;
+
+    if (!device_is_ready(ultrasonic)) {
+        printk("Ultrasonic sensor not ready\n");
         return 0;
     }
 
-    int result = gpio_pin_configure_dt(&pir, GPIO_INPUT);
-    if (result < 0) {
-        printk("GPIO configuration failed\n");
-        return 0;
-    }
-
-    printk("PIR sensor warming up...\n");
-    k_sleep(K_SECONDS(60));
-
-    printk("PIR sensor test started\n");
+    printk("Ultrasonic sensor test started\n");
 
     while (1) {
-        int state = gpio_pin_get_dt(&pir);
+        int ret = sensor_sample_fetch(ultrasonic);
 
-        if (state < 0) {
-            printk("Sensor read error\n");
-        } else if (state == 1) {
-            printk("Motion detected\n");
+        if (ret == 0) {
+            ret = sensor_channel_get(
+                ultrasonic,
+                SENSOR_CHAN_DISTANCE,
+                &distance);
+        }
+
+        if (ret == 0) {
+            int mm = distance.val1 * 1000
+                   + distance.val2 / 1000;
+
+            printk("Distance: %d mm\n", mm);
         } else {
-            printk("No motion\n");
+            printk("Measurement failed: %d\n", ret);
         }
 
         k_msleep(200);
