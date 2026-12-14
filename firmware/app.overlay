@@ -1,0 +1,7 @@
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+    zephyr,user {
+        pir-gpios = <&gpio0 27 GPIO_ACTIVE_HIGH>;
+    };
+};
