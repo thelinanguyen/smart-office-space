@@ -5,6 +5,20 @@ _Static_assert(STABLE_RANGE_MM < MEDIUM_MOTION_MM && MEDIUM_MOTION_MM <= SHORT_M
 _Static_assert(SHORT_WINDOW_MS < MEDIUM_WINDOW_MS && MEDIUM_WINDOW_MS < VACANCY_TIME_MS,
                "Movement windows must fit inside the vacancy period");
 
+const char *const state_names[] = {
+    [WAITING] = "WAITING",
+    [CHECKING] = "CHECKING",
+    [OCCUPIED] = "OCCUPIED",
+    [POSSIBLY_VACANT] = "POSSIBLY_VACANT",
+    [VACANT] = "VACANT",
+};
+
+const char *const health_names[] = {
+    [SENSOR_OK] = "OK",
+    [SENSOR_DEGRADED] = "DEGRADED",
+    [SENSOR_FAILED] = "FAILED",
+};
+
 static int median(const int *samples)
 {
     int sorted[MEDIAN_SAMPLES];
@@ -108,6 +122,8 @@ static void reset_quiet(struct occupancy *d)
 {
     if (d->state == POSSIBLY_VACANT) {
         d->state = OCCUPIED;
+    } else if (d->state == VACANT) {
+        d->state = CHECKING;
     }
     d->quiet_since_ms = -1;
     d->quiet_ms = 0;
@@ -139,11 +155,14 @@ static void update_quiet(struct occupancy *d, int64_t now_ms, int mm)
 
 void occupancy_update(struct occupancy *d, int64_t now_ms, int pir, int mm)
 {
-    bool waking = d->state == WAITING || d->state == VACANT;
+    /* Start verifying even if a no-show never triggers PIR. Keep sampling
+     * during vacancy so a lost sensor cannot leave stale evidence active.
+     */
+    if (d->state == WAITING) {
+        d->last_valid_ms = now_ms;
+    }
+    bool waking = d->state == WAITING || (d->state == VACANT && pir == 1);
     if (waking) {
-        if (pir != 1) {
-            return;
-        }
         d->state = CHECKING;
         d->pir_was_low = false;
         d->retrigger_until_ms = -1;
@@ -154,13 +173,14 @@ void occupancy_update(struct occupancy *d, int64_t now_ms, int pir, int mm)
     }
     d->pir_was_low = pir == 0;
 
-    /* Every session starts with PIR high. Only a subsequent low can
-     * start the vacancy timer. A read error is never evidence of low.
-     */
+    /* A PIR error cannot count as a low reading. */
     if (pir != 0) {
         reset_quiet(d);
     }
-    if (waking || now_ms - d->last_valid_ms > MAX_SAMPLE_GAP_MS) {
+    bool stale = now_ms - d->last_valid_ms > MAX_SAMPLE_GAP_MS;
+    bool valid = mm >= MIN_ECHO_MM && mm <= MAX_ECHO_MM;
+    d->health = pir < 0 || (stale && !valid) ? SENSOR_FAILED : SENSOR_DEGRADED;
+    if (waking || stale) {
         reset_quiet(d);
         d->recent_count = 0;
         d->next = 0;
@@ -168,7 +188,7 @@ void occupancy_update(struct occupancy *d, int64_t now_ms, int pir, int mm)
         d->short_range_mm = 0;
         d->medium_range_mm = 0;
     }
-    if (mm < MIN_ECHO_MM || mm > MAX_ECHO_MM) {
+    if (!valid) {
         return;
     }
     d->last_valid_ms = now_ms;
@@ -185,6 +205,9 @@ void occupancy_update(struct occupancy *d, int64_t now_ms, int pir, int mm)
     d->recent_count--;
 
     bool motion = detect_motion(d, now_ms, filtered);
+    if (pir >= 0 && d->short_count >= MIN_SHORT_SAMPLES) {
+        d->health = SENSOR_OK;
+    }
     if (motion) {
         d->state = OCCUPIED;
     }

@@ -2,6 +2,10 @@
 
 / {
     zephyr,user {
+        /* GPIO32 and GPIO33 are bits 0 and 1 of the second GPIO bank. */
+        green-gpios = <&gpio1 0 GPIO_ACTIVE_HIGH>;
+        red-gpios = <&gpio1 1 GPIO_ACTIVE_HIGH>;
+        yellow-gpios = <&gpio0 14 GPIO_ACTIVE_HIGH>;
         pir-gpios = <&gpio0 27 GPIO_ACTIVE_HIGH>;
     };
 
@@ -15,4 +19,9 @@
         echo-timeout-ms = <55>;
         status = "okay";
     };
+};
+
+/* GPIO14 is the default SPI2 clock. This application does not use SPI2. */
+&spi2 {
+    status = "disabled";
 };

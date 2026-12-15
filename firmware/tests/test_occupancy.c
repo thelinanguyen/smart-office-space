@@ -22,7 +22,6 @@ static void repeat(int n, int pir, int mm)
 static void wake(void)
 {
     detector = (struct occupancy){0};
-    sample(0, 500);
     assert(detector.state == WAITING);
     repeat(MEDIAN_SAMPLES, 1, 500);
     assert(detector.state == CHECKING);
@@ -224,8 +223,41 @@ static void test_sparse_echoes(void)
     assert(detector.quiet_ms == 0 && detector.state == OCCUPIED);
 }
 
+static void test_no_arrival_and_sensor_loss(void)
+{
+    detector = (struct occupancy){0};
+    sample(0, 500);
+    assert(detector.state == CHECKING && detector.health == SENSOR_DEGRADED);
+    repeat(MEDIAN_SAMPLES - 1, 0, 500);
+    repeat(VACANCY_TIME_MS / SAMPLE_INTERVAL_MS - 1, 0, 500);
+    assert(detector.state == CHECKING && detector.health == SENSOR_OK);
+    sample(0, 500);
+    assert(detector.state == VACANT && detector.health == SENSOR_OK);
+
+    sample(0, -1);
+    assert(detector.health == SENSOR_DEGRADED);
+    repeat(MAX_SAMPLE_GAP_MS / SAMPLE_INTERVAL_MS, 0, -1);
+    assert(detector.health == SENSOR_FAILED && detector.state == CHECKING);
+    assert(detector.quiet_ms == 0);
+
+    repeat(MEDIAN_SAMPLES + MIN_SHORT_SAMPLES, 0, 500);
+    assert(detector.health == SENSOR_OK && detector.state == CHECKING);
+    sample(-1, 500);
+    assert(detector.health == SENSOR_FAILED && detector.quiet_ms == 0);
+}
+
+static void test_missing_sensor_at_boot(void)
+{
+    detector = (struct occupancy){0};
+    repeat(VACANCY_TIME_MS / SAMPLE_INTERVAL_MS + 1, 0, -1);
+    assert(detector.state == CHECKING && detector.health == SENSOR_FAILED);
+    assert(detector.quiet_ms == 0);
+}
+
 int main(void)
 {
+    test_no_arrival_and_sensor_loss();
+    test_missing_sensor_at_boot();
     test_empty_chair();
     test_gradual_movement();
     test_percentiles();

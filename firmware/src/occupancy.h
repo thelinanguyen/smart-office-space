@@ -22,6 +22,12 @@
 
 #define WINDOW_CAPACITY (MEDIUM_WINDOW_MS / SAMPLE_INTERVAL_MS + 1)
 
+enum sensor_health {
+    SENSOR_DEGRADED, /* Also used while collecting initial readings. */
+    SENSOR_OK,
+    SENSOR_FAILED,
+};
+
 enum occupancy_state {
     WAITING,
     CHECKING,
@@ -30,8 +36,12 @@ enum occupancy_state {
     VACANT,
 };
 
+extern const char *const state_names[];
+extern const char *const health_names[];
+
 struct occupancy {
     enum occupancy_state state;
+    enum sensor_health health;
     int short_range_mm;
     int medium_range_mm;
     int64_t quiet_ms;

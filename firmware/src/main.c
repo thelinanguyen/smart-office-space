@@ -6,6 +6,11 @@
 #include <zephyr/sys/printk.h>
 
 #include "occupancy.h"
+#ifdef CONFIG_MQTT_LIB
+#include "communication/telemetry.h"
+#else
+static inline void telemetry_update(const struct occupancy *d, int64_t now_ms) {}
+#endif
 
 static const struct gpio_dt_spec pir =
     GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), pir_gpios);
@@ -13,17 +18,91 @@ static const struct gpio_dt_spec pir =
 static const struct device *ultrasonic =
     DEVICE_DT_GET(DT_NODELABEL(ultrasonic));
 
+static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
+static bool led_ready;
+
+enum indicator { GREEN, YELLOW, RED, DARK };
+
+static const struct gpio_dt_spec indicators[] = {
+    [GREEN] = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), green_gpios),
+    [YELLOW] = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), yellow_gpios),
+    [RED] = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), red_gpios),
+};
+static bool indicators_ready;
+
+static void show_indicator(enum indicator color)
+{
+    static enum indicator previous = DARK;
+    if (!indicators_ready || previous == color) {
+        return;
+    }
+    if (previous != DARK) {
+        gpio_pin_set_dt(&indicators[previous], 0);
+    }
+    if (color != DARK) {
+        gpio_pin_set_dt(&indicators[color], 1);
+    }
+    previous = color;
+}
+
+static bool configure_indicators(void)
+{
+    for (size_t i = 0; i < ARRAY_SIZE(indicators); i++) {
+        if (!gpio_is_ready_dt(&indicators[i]) ||
+            gpio_pin_configure_dt(&indicators[i], GPIO_OUTPUT_INACTIVE) < 0) {
+            printk("External LED setup failed at index %u\n", (unsigned int)i);
+            return false;
+        }
+    }
+    return true;
+}
+
 static struct occupancy detector;
 static struct gpio_callback pir_callback;
 static K_SEM_DEFINE(pir_rise, 0, 1);
 
-static const char *const state_names[] = {
-    [WAITING] = "WAITING",
-    [CHECKING] = "CHECKING",
-    [OCCUPIED] = "OCCUPIED",
-    [POSSIBLY_VACANT] = "POSSIBLY_VACANT",
-    [VACANT] = "VACANT",
-};
+/* Render from uptime so blinking never delays acquisition. */
+static void update_led(int64_t now_ms)
+{
+    /* Green is reserved for a healthy, confirmed vacancy. */
+    if (detector.health == SENSOR_FAILED) {
+        show_indicator(now_ms % 600 < 300 ? YELLOW : DARK);
+    } else if (detector.state == OCCUPIED) {
+        show_indicator(RED);
+    } else if (detector.state == VACANT && detector.health == SENSOR_OK) {
+        show_indicator(GREEN);
+    } else {
+        show_indicator(YELLOW);
+    }
+
+    if (!led_ready) {
+        return;
+    }
+    bool on;
+    if (detector.health == SENSOR_FAILED) {
+        int phase = now_ms % 2000;
+        on = phase < 250 || (phase >= 500 && phase < 750);
+    } else if (detector.state == CHECKING) {
+        on = now_ms % 600 < 300;
+    } else if (detector.state == WAITING || detector.state == POSSIBLY_VACANT) {
+        on = now_ms % 2000 < 1000;
+    } else {
+        on = detector.state == OCCUPIED;
+    }
+    gpio_pin_set_dt(&led, on);
+}
+
+static int init_failed(const char *reason)
+{
+    detector.health = SENSOR_FAILED;
+    telemetry_update(&detector, k_uptime_get());
+    printk("Sensor health FAILED - %s\n", reason);
+    while (led_ready || indicators_ready) {
+        update_led(k_uptime_get());
+        k_msleep(100);
+    }
+    return -EIO;
+}
 
 static void on_pir_rise(const struct device *port, struct gpio_callback *cb,
                         uint32_t pins)
@@ -35,46 +114,54 @@ int main(void)
 {
     struct sensor_value distance;
 
+    led_ready = gpio_is_ready_dt(&led) &&
+                gpio_pin_configure_dt(&led, GPIO_OUTPUT_INACTIVE) == 0;
+    if (!led_ready) {
+        printk("Status LED unavailable\n");
+    }
+
+    indicators_ready = configure_indicators();
+
     if (!gpio_is_ready_dt(&pir) ||
         !device_is_ready(ultrasonic)) {
-        printk("Device not ready\n");
-        return 0;
+        return init_failed("Device not ready");
     }
 
     if (gpio_pin_configure_dt(&pir, GPIO_INPUT) < 0) {
-        printk("PIR configuration failed\n");
-        return 0;
+        return init_failed("PIR configuration failed");
     }
 
+#ifdef CONFIG_MQTT_LIB
+    printk("Use wifi connect to enable MQTT. Sensing runs independently.\n");
+#endif
     printk("PIR warming up...\n");
-    k_sleep(K_SECONDS(60));
+    int64_t ready_ms = k_uptime_get() + 60000;
+    if (indicators_ready) {
+        printk("LED test: green, yellow, red (1 second each)\n");
+        const enum indicator sequence[] = { GREEN, YELLOW, RED };
+        for (size_t i = 0; i < ARRAY_SIZE(sequence); i++) {
+            show_indicator(sequence[i]);
+            k_sleep(K_SECONDS(1));
+        }
+    }
+    while (k_uptime_get() < ready_ms) {
+        telemetry_update(&detector, k_uptime_get());
+        update_led(k_uptime_get());
+        k_msleep(100);
+    }
 
     gpio_init_callback(&pir_callback, on_pir_rise, BIT(pir.pin));
     if (gpio_add_callback(pir.port, &pir_callback) < 0 ||
         gpio_pin_interrupt_configure_dt(&pir, GPIO_INT_EDGE_TO_ACTIVE) < 0) {
-        printk("PIR interrupt configuration failed\n");
-        return 0;
+        return init_failed("PIR interrupt configuration failed");
     }
 
-    /* A person may already be present when warm-up finishes. */
-    int initial = gpio_pin_get_dt(&pir);
-    if (initial < 0) {
-        printk("PIR read failed: %d\n", initial);
-        return 0;
-    }
-    if (initial == 1) {
-        k_sem_give(&pir_rise);
-    }
-
-    printk("Waiting for PIR motion\n");
+#ifndef CONFIG_MQTT_LIB
     printk("uptime_ms,pir,distance_mm,ultrasonic_error,pir_rise,"
-           "short_range_mm,medium_range_mm,quiet_ms,state\n");
+           "short_range_mm,medium_range_mm,quiet_ms,state,sensor_health\n");
+#endif
 
     while (1) {
-        bool idle = detector.state == WAITING || detector.state == VACANT;
-        if (idle) {
-            k_sem_take(&pir_rise, K_FOREVER);
-        }
         int mm = -1;
 
         int ret = sensor_sample_fetch(ultrasonic);
@@ -96,15 +183,19 @@ int main(void)
 
         int motion = gpio_pin_get_dt(&pir);
         /* Preserve short PIR pulses that ended between samples. */
-        bool rise = idle || k_sem_take(&pir_rise, K_NO_WAIT) == 0;
+        bool rise = k_sem_take(&pir_rise, K_NO_WAIT) == 0;
         int64_t now_ms = k_uptime_get();
-        occupancy_update(&detector, now_ms, rise ? 1 : motion, mm);
+        occupancy_update(&detector, now_ms, rise && motion >= 0 ? 1 : motion, mm);
 
-        printk("%lld,%d,%d,%d,%d,%d,%d,%lld,%s\n",
+        update_led(now_ms);
+        telemetry_update(&detector, now_ms);
+#ifndef CONFIG_MQTT_LIB
+        printk("%lld,%d,%d,%d,%d,%d,%d,%lld,%s,%s\n",
                (long long)now_ms, motion, mm, ret, rise,
                detector.short_range_mm, detector.medium_range_mm,
                (long long)detector.quiet_ms,
-               state_names[detector.state]);
+               state_names[detector.state], health_names[detector.health]);
+#endif
 
         k_msleep(SAMPLE_INTERVAL_MS);
     }

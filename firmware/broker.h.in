@@ -1,0 +1,2 @@
+#define BROKER_IP "@BROKER_IP@"
+#define POD_KEY "@POD_KEY@"
