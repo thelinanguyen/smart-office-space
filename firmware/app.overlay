@@ -9,6 +9,10 @@
         compatible = "hc-sr04";
         trigger-gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
         echo-gpios = <&gpio0 26 GPIO_ACTIVE_HIGH>;
+        /* Let even the observed ~48 ms invalid pulses finish before
+         * the next fetch. The application rejects out-of-range echoes.
+         */
+        echo-timeout-ms = <55>;
         status = "okay";
     };
 };
