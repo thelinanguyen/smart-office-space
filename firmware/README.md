@@ -78,3 +78,39 @@ From this firmware directory, run the occupancy tests without a board.
 cc -std=c11 -Wall -Wextra -Werror -Isrc src/occupancy.c tests/test_occupancy.c -o /tmp/pod-test
 /tmp/pod-test
 ```
+
+## Compare telemetry strategies
+
+After MQTT connects and the 60-second PIR warm-up ends, enter
+`telemetry compare` at the Minicom prompt. Keep the subscriber on
+`pods/pod-01/#`. Both strategies use the same live sensor stream for
+60 seconds. The command reports totals in Minicom, then switches back
+to event mode automatically. Losing the broker cancels the comparison.
+
+| Shell command | Behavior |
+| --- | --- |
+| `telemetry` | Show the connection and selected mode |
+| `telemetry event` | Default on reset. Publish snapshots, transitions, fault changes and heartbeats |
+| `telemetry periodic` | Publish only the latest snapshot on `pods/pod-01/raw` every 200 ms |
+| `telemetry compare` | Run both strategies together for one minute |
+
+Raw JSON adds pir, pir_rise, distance_mm and ultrasonic_error. The sensor
+can take longer than 200 ms between samples, so two raw messages can share
+an observation timestamp. Each publish waits for a QoS 1 acknowledgement.
+Late acknowledgements can cause missed slots. The count includes each
+acknowledged publish once. In an uninterrupted stable minute, expect up
+to 300 raw messages and six event messages (an initial snapshot plus five
+heartbeats before the minute ends).
+
+Compute the percentage reduction separately for counts and payload sizes
+using `100 * (1 - event / periodic)`. JSON bytes exclude topic names,
+MQTT headers, retransmissions and network overhead. Run each mode alone
+with packet capture for independent bandwidth measurements. The combined
+test shares one MQTT connection and cannot measure isolated network costs.
+
+Run the scheduler tests from the firmware directory.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_schedule.c -o /tmp/pod-schedule
+/tmp/pod-schedule
+```

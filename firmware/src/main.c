@@ -9,7 +9,7 @@
 #ifdef CONFIG_MQTT_LIB
 #include "communication/telemetry.h"
 #else
-static inline void telemetry_update(const struct occupancy *d, int64_t now_ms) {}
+#define telemetry_update(...) ((void)0)
 #endif
 
 static const struct gpio_dt_spec pir =
@@ -95,7 +95,7 @@ static void update_led(int64_t now_ms)
 static int init_failed(const char *reason)
 {
     detector.health = SENSOR_FAILED;
-    telemetry_update(&detector, k_uptime_get());
+    telemetry_update(&detector, k_uptime_get(), -1, false, -1, -ENODATA);
     printk("Sensor health FAILED - %s\n", reason);
     while (led_ready || indicators_ready) {
         update_led(k_uptime_get());
@@ -145,7 +145,7 @@ int main(void)
         }
     }
     while (k_uptime_get() < ready_ms) {
-        telemetry_update(&detector, k_uptime_get());
+        telemetry_update(&detector, k_uptime_get(), -1, false, -1, -ENODATA);
         update_led(k_uptime_get());
         k_msleep(100);
     }
@@ -188,7 +188,7 @@ int main(void)
         occupancy_update(&detector, now_ms, rise && motion >= 0 ? 1 : motion, mm);
 
         update_led(now_ms);
-        telemetry_update(&detector, now_ms);
+        telemetry_update(&detector, now_ms, motion, rise, mm, ret);
 #ifndef CONFIG_MQTT_LIB
         printk("%lld,%d,%d,%d,%d,%d,%d,%lld,%s,%s\n",
                (long long)now_ms, motion, mm, ret, rise,

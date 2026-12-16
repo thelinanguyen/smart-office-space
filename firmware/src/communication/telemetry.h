@@ -6,6 +6,11 @@ struct snapshot {
     enum sensor_health health;
     int64_t uptime_ms;
     int64_t quiet_ms;
+    int pir;
+    bool rise;
+    int distance_mm;
+    int error;
 };
 
-void telemetry_update(const struct occupancy *d, int64_t now_ms);
+void telemetry_update(const struct occupancy *d, int64_t now_ms,
+                      int pir, bool rise, int distance_mm, int error);
