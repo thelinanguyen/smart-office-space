@@ -1,0 +1,169 @@
+"""Receive pod-01 event telemetry. Run with the gateway virtual environment."""
+
+import argparse
+from datetime import datetime, timezone
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import time
+
+import paho.mqtt.client as mqtt
+
+from database import open_database, record
+
+TOPICS = [f"pods/pod-01/{kind}" for kind in ("occupancy", "heartbeat", "diagnostics")]
+STATES = ("WAITING", "CHECKING", "OCCUPIED", "POSSIBLY_VACANT", "VACANT")
+STALE_SECONDS = 30
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return result
+
+
+def decode(topic, payload):
+    """Match send_sample() in firmware/src/communication/telemetry.c."""
+    if topic not in TOPICS or len(payload) > 384:
+        raise ValueError("unexpected topic or payload size")
+    sample = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_fields)
+    if not isinstance(sample, dict) or sample.get("device_id") != "pod-01":
+        raise ValueError("expected pod-01")
+    boot = sample.get("boot_id")
+    if not isinstance(boot, str) or not re.fullmatch("[0-9a-f]{16}", boot):
+        raise ValueError("invalid boot_id")
+    if sample.get("occupancy") not in STATES:
+        raise ValueError("invalid occupancy")
+    if sample.get("sensor_health") not in ("OK", "DEGRADED", "FAILED"):
+        raise ValueError("invalid sensor_health")
+    for field in ("sequence", "uptime_ms", "quiet_ms"):
+        # In Python, isinstance(True, int) is true. A JSON boolean is invalid here.
+        if type(sample.get(field)) is not int or not 0 <= sample[field] < 2**63:
+            raise ValueError(f"invalid {field}")
+    if not 1 <= sample["sequence"] < 2**32 or sample["quiet_ms"] > sample["uptime_ms"]:
+        raise ValueError("invalid sequence or quiet time")
+    return sample
+
+
+class Gateway:
+    def __init__(self, db):
+        self.db = db
+        self.last_seen = None
+        self.boot = None
+        self.clock_offset = None
+        self.occupancy = "UNKNOWN"
+
+    def invalidate(self, reason):
+        self.last_seen = None
+        self.occupancy = "UNKNOWN"
+        logging.warning("%s | occupancy=UNKNOWN", reason)
+
+    def check_timeout(self, now):
+        if self.last_seen is not None and now - self.last_seen >= STALE_SECONDS:
+            self.invalidate("STALE: no fresh telemetry for 30 s")
+
+    def receive(self, topic, payload, retained=False):
+        now = time.monotonic()
+        self.check_timeout(now)
+        if retained:
+            logging.warning("Ignored retained message")
+            return
+        try:
+            sample = decode(topic, payload)
+        except ValueError as error:
+            logging.warning("Ignored %s | %s", topic, error)
+            return
+
+        # Compare elapsed time on both clocks. Absolute ESP32 time is unavailable.
+        offset = now - sample["uptime_ms"] / 1000
+        if sample["boot_id"] == self.boot:
+            if offset - self.clock_offset >= STALE_SECONDS:
+                logging.warning("Ignored delayed sample")
+                return
+            offset = min(offset, self.clock_offset)
+
+        if not record(self.db, topic, sample, datetime.now(timezone.utc).isoformat()):
+            logging.warning("Ignored duplicate, out-of-order sample or old boot")
+            return
+
+        self.boot = sample["boot_id"]
+        self.clock_offset = offset
+        self.last_seen = now
+        state = sample["occupancy"]
+        health = sample["sensor_health"]
+        # Keep the original reading in SQLite even if it is inconclusive.
+        self.occupancy = state if health == "OK" and state in ("OCCUPIED", "VACANT") else "UNKNOWN"
+        logging.info("%s #%d | reported=%s health=%s occupancy=%s",
+                     topic, sample["sequence"], state, health, self.occupancy)
+
+
+def on_connect(client, gateway, flags, reason, properties):
+    if reason.is_failure:
+        raise ConnectionError(f"MQTT connection refused: {reason}")
+    rc, _ = client.subscribe([(topic, 1) for topic in TOPICS])
+    if rc != mqtt.MQTT_ERR_SUCCESS:
+        raise ConnectionError(mqtt.error_string(rc))
+
+
+def on_subscribe(client, gateway, mid, reasons, properties):
+    if any(reason.is_failure for reason in reasons):
+        raise ConnectionError("Subscription denied. Check topics.acl")
+    logging.info("Subscribed to pod-01 | waiting for live telemetry")
+
+
+def on_message(client, gateway, msg):
+    gateway.receive(msg.topic, msg.payload, msg.retain)
+
+
+def run(gateway, host, password):
+    # Keep MQTT callbacks and SQLite on one thread. Wake every second even
+    # when the broker has no messages so silence can trigger a timeout.
+    while True:
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, userdata=gateway)
+        client.username_pw_set("gateway", password)
+        client.on_connect = on_connect
+        client.on_subscribe = on_subscribe
+        client.on_message = on_message
+        try:
+            client.connect(host, 1884, keepalive=30)
+            while True:
+                rc = client.loop(timeout=1)
+                gateway.check_timeout(time.monotonic())
+                if rc != mqtt.MQTT_ERR_SUCCESS:
+                    raise ConnectionError(mqtt.error_string(rc))
+        except OSError as error:
+            gateway.invalidate(f"MQTT unavailable ({error}). Retrying in 5 s")
+        finally:
+            client.disconnect()
+        time.sleep(5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", type=Path, default=Path(__file__).with_name("pod.db"))
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "smart-pod-demo"
+    try:
+        conf = (config / "broker.conf").read_text()
+        listener = re.search(r"^listener 1884 (\S+)$", conf, re.MULTILINE)
+        password = (config / "gateway.key").read_text().strip()
+    except OSError as error:
+        parser.error(f"{error}. Start mqtt-demo.sh first")
+    if not listener or not password:
+        parser.error("Missing listener or gateway password. Check mqtt-demo.sh")
+    db = open_database(args.db)
+    try:
+        logging.info("Broker %s:1884 | database=%s | occupancy=UNKNOWN", listener[1], args.db)
+        run(Gateway(db), listener[1], password)
+    except KeyboardInterrupt:
+        logging.info("Gateway stopped")
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()

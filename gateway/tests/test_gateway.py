@@ -1,0 +1,109 @@
+import json
+
+import pytest
+
+from database import open_database
+from mqtt_handler import Gateway, TOPICS
+
+TOPIC = "pods/pod-01/heartbeat"
+
+
+def message(**changes):
+    # Based on the real heartbeat captured after the occupied transition.
+    fields = dict(device_id="pod-01", boot_id="14485bd158e548d7", sequence=5,
+                  occupancy="OCCUPIED", sensor_health="OK", uptime_ms=69714, quiet_ms=6312)
+    return json.dumps({**fields, **changes}).encode()
+
+
+@pytest.fixture
+def gateway(tmp_path):
+    db = open_database(tmp_path / "test.db")
+    yield Gateway(db)
+    db.close()
+
+
+def count(gateway):
+    return gateway.db.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0]
+
+
+def test_timeout_and_recovery(gateway):
+    assert gateway.occupancy == "UNKNOWN"
+    gateway.receive(TOPIC, message())
+    now = gateway.last_seen
+    gateway.check_timeout(now + 29.99)
+    assert gateway.occupancy == "OCCUPIED"
+    gateway.check_timeout(now + 30)
+    assert gateway.occupancy == "UNKNOWN"
+    gateway.receive(TOPIC, message(sequence=8, occupancy="VACANT", uptime_ms=99714))
+    assert gateway.occupancy == "VACANT"
+
+
+@pytest.mark.parametrize("bad", [
+    b"broker-test", b"[]", b"\xff", b"{}", b"x" * 385,
+    message(device_id="pod-02"), message(sequence=True), message(sequence=0),
+    message(boot_id=None), message(sensor_health="GOOD"), message(occupancy="empty"),
+    message(uptime_ms=-1), message(quiet_ms=70000), message(sequence=2**32),
+    message().replace(b"{", b'{"occupancy":"VACANT",'),
+])
+def test_bad_input(gateway, bad):
+    gateway.receive(TOPIC, bad)
+    assert gateway.last_seen is None
+    assert count(gateway) == 0
+
+
+def test_replay_does_not_refresh(gateway):
+    gateway.receive(TOPIC, message())
+    now = gateway.last_seen
+    gateway.receive(TOPIC, message())
+    gateway.receive(TOPIC, message(sequence=4))
+    gateway.receive(TOPIC, message(sequence=6, uptime_ms=69000))
+    gateway.receive(TOPIC, message(sequence=7), retained=True)
+    gateway.receive("pods/pod-01/raw", message(sequence=8))
+    assert gateway.last_seen == now
+    assert count(gateway) == 1
+
+
+def test_restart_and_old_boot(tmp_path):
+    path = tmp_path / "restart.db"
+    db = open_database(path)
+    Gateway(db).receive(TOPIC, message())
+    db.close()
+    db = open_database(path)
+    gateway = Gateway(db)
+    gateway.receive(TOPIC, message())
+    assert gateway.last_seen is None
+    gateway.receive(TOPIC, message(sequence=1, boot_id="220bbc48ee45a918", occupancy="VACANT"))
+    gateway.receive(TOPIC, message(sequence=6))
+    assert count(gateway) == 2
+    assert gateway.occupancy == "VACANT"
+    db.close()
+
+
+def test_delayed_sample(gateway, monkeypatch):
+    monkeypatch.setattr("mqtt_handler.time.monotonic", lambda: 100)
+    gateway.receive(TOPIC, message())
+    monkeypatch.setattr("mqtt_handler.time.monotonic", lambda: 145)
+    gateway.receive(TOPIC, message(sequence=6, uptime_ms=79714))
+    assert gateway.last_seen is None
+    assert count(gateway) == 1
+
+
+@pytest.mark.parametrize("health,state", [
+    ("FAILED", "VACANT"), ("DEGRADED", "VACANT"), ("OK", "CHECKING"), ("OK", "WAITING")
+])
+def test_uncertain_readings_are_logged(gateway, health, state):
+    gateway.receive(TOPICS[2], message(sensor_health=health, occupancy=state))
+    assert gateway.occupancy == "UNKNOWN"
+    assert gateway.db.execute("SELECT sensor_health, occupancy FROM telemetry").fetchone() == (health, state)
+
+
+def test_vacancy_invalidated_by_fault_and_disconnect(gateway):
+    gateway.receive(TOPIC, message(occupancy="VACANT"))
+    assert gateway.occupancy == "VACANT"
+    gateway.receive(TOPICS[2], message(sequence=6, occupancy="VACANT", sensor_health="FAILED"))
+    assert gateway.occupancy == "UNKNOWN"
+    gateway.receive(TOPIC, message(sequence=7, occupancy="VACANT"))
+    assert gateway.occupancy == "VACANT"
+    gateway.invalidate("connection lost")
+    assert gateway.occupancy == "UNKNOWN"
+    assert gateway.last_seen is None
