@@ -130,3 +130,58 @@ def test_gateway_booking_cycle(gateway, monkeypatch):
     events = gateway.db.execute("SELECT event FROM booking_events ORDER BY id").fetchall()
     assert [row[0] for row in events] == [
         "CREATED", "WAITING_FOR_ARRIVAL", "CHECKED_IN", "COMPLETED"]
+
+
+@pytest.mark.parametrize("scenario", [
+    "vacant", "occupied", "failed", "uncertain", "gap", "reboot", "restart",
+    "offline", "delay", "missing", "late_start",
+])
+def test_no_show(gateway, monkeypatch, scenario):
+    from datetime import datetime, timedelta, timezone
+    from booking import create, list_bookings
+
+    db = gateway.db
+    start = datetime(2026, 12, 18, 8, tzinfo=timezone.utc)
+    end = start + timedelta(minutes=5)
+    create(db, "A", start, end, now=start - timedelta(minutes=1))
+    monkeypatch.setattr("mqtt_handler.time.monotonic", lambda: 100 + second)
+    boot = "14485bd158e548d7"
+    for index, second in enumerate([-5, 0, 5, 15, 25, 30, 35, 45]):
+        now = start + timedelta(seconds=second)
+        if second in (0, 30):
+            gateway.tick(now=now)
+            assert list_bookings(db)[0][-1] != "RELEASED"
+            continue
+        if second == -5 and scenario == "late_start":
+            continue
+        if second == 15:
+            if scenario == "restart":
+                gateway = Gateway(db)
+            if scenario == "offline":
+                gateway.invalidate("offline")
+            if scenario == "reboot":
+                boot = "220bbc48ee45a918"
+            if scenario == "gap":
+                continue
+        state = "VACANT"
+        health = "OK"
+        if second == 15:
+            if scenario == "occupied":
+                state = "OCCUPIED"
+            if scenario == "failed":
+                health = "FAILED"
+            if scenario == "uncertain":
+                state = "POSSIBLY_VACANT"
+        sequence = index + 1 - int(second > 0) - int(second > 30)
+        sequence += int(scenario == "missing" and second >= 15)
+        uptime = 700000 + second * 1000 - 4000 * int(scenario == "delay" and second == 15)
+        payload = message(occupancy=state, sensor_health=health, sequence=sequence,
+                          boot_id=boot, uptime_ms=uptime)
+        gateway.receive(TOPIC, payload, received_at=now)
+        gateway.tick(now=now)
+
+    expected = {"vacant": "RELEASED", "occupied": "CHECKED_IN"}.get(scenario, "PROTECTED")
+    assert list_bookings(db)[0][-1] == expected
+    if scenario == "vacant":
+        assert db.execute("SELECT COUNT(*) FROM booking_events WHERE event='RELEASED'").fetchone() == (1,)
+        create(db, "Replacement", start + timedelta(minutes=1), end, now=now)

@@ -11,7 +11,7 @@ import time
 
 import paho.mqtt.client as mqtt
 
-from booking import advance
+from booking import MAX_GAP, advance
 from database import open_database, record
 
 TOPICS = [f"pods/pod-01/{kind}" for kind in ("occupancy", "heartbeat", "diagnostics")]
@@ -54,6 +54,8 @@ class Gateway:
         self.grace_seconds = grace_seconds
         self.db = db
         self.last_seen = None
+        self.vacancy = None
+        self.sequence = None
         self.boot = None
         self.clock_offset = None
         self.occupancy = "UNKNOWN"
@@ -61,6 +63,7 @@ class Gateway:
     def invalidate(self, reason):
         self.last_seen = None
         self.occupancy = "UNKNOWN"
+        self.vacancy = None
         logging.warning("%s | occupancy=UNKNOWN", reason)
 
     def check_timeout(self, now):
@@ -69,11 +72,13 @@ class Gateway:
 
     def tick(self, *, now=None):
         self.check_timeout(time.monotonic())
-        for number, old, new in advance(self.db, self.occupancy, self.grace_seconds, now=now):
+        for number, old, new in advance(self.db, self.occupancy, self.grace_seconds,
+                                        now=now, vacancy=self.vacancy):
             logging.info("Reservation #%d | %s -> %s | occupancy=%s",
                          number, old, new, self.occupancy)
 
-    def receive(self, topic, payload, retained=False):
+    def receive(self, topic, payload, retained=False, *, received_at=None):
+        received_at = received_at or datetime.now(timezone.utc)
         now = time.monotonic()
         self.check_timeout(now)
         if retained:
@@ -82,21 +87,40 @@ class Gateway:
         try:
             sample = decode(topic, payload)
         except ValueError as error:
+            self.vacancy = None
             logging.warning("Ignored %s | %s", topic, error)
             return
 
         # Compare elapsed time on both clocks. Absolute ESP32 time is unavailable.
         offset = now - sample["uptime_ms"] / 1000
+        delay = 0
         if sample["boot_id"] == self.boot:
-            if offset - self.clock_offset >= STALE_SECONDS:
+            delay = offset - self.clock_offset
+            if delay >= STALE_SECONDS:
+                self.vacancy = None
                 logging.warning("Ignored delayed sample")
                 return
             offset = min(offset, self.clock_offset)
 
-        if not record(self.db, topic, sample, datetime.now(timezone.utc).isoformat()):
+        if not record(self.db, topic, sample, received_at.isoformat()):
             logging.warning("Ignored duplicate, out-of-order sample or old boot")
             return
 
+        # A break starts a new evidence window. Never bridge a missing
+        # publication, clock jump, gateway outage or device restart.
+        if sample["occupancy"] != "VACANT" or sample["sensor_health"] != "OK" or delay > 2:
+            self.vacancy = None
+        else:
+            first = received_at
+            if (self.vacancy and self.boot == sample["boot_id"]
+                    and sample["sequence"] == self.sequence + 1):
+                elapsed = now - self.last_seen
+                interval = (received_at - self.vacancy[1]).total_seconds()
+                if (0 < elapsed < MAX_GAP.total_seconds() and 0 < interval < MAX_GAP.total_seconds()
+                        and abs(interval - elapsed) < 1 and abs(delay) <= 2):
+                    first = self.vacancy[0]
+            self.vacancy = (first, received_at)
+        self.sequence = sample["sequence"]
         self.boot = sample["boot_id"]
         self.clock_offset = offset
         self.last_seen = now

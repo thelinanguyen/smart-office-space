@@ -35,8 +35,8 @@ def create(db, title, start, end, *, now=None):
         if start < current:
             raise ValueError("Start time is in the past")
         conflict = db.execute("""
-            SELECT id FROM reservations
-            WHERE status = 'SCHEDULED' AND start_utc < ? AND end_utc > ?
+            SELECT id FROM booking_states
+            WHERE state NOT IN ('CANCELLED', 'COMPLETED', 'RELEASED') AND start_utc < ? AND end_utc > ?
             LIMIT 1
         """, (end, start)).fetchone()
         if conflict:
@@ -69,20 +69,33 @@ def list_bookings(db):
     """).fetchall()
 
 
-def next_state(state, start, end, now, occupancy, grace_seconds):
-    """Decide one transition. No automatic release in Phase 6.3."""
-    if state in ("CANCELLED", "COMPLETED") or now < start:
+MAX_GAP = timedelta(seconds=15)  # 10 s heartbeat plus scheduling margin
+
+
+def next_state(state, start, end, now, occupancy, grace_seconds, vacancy=None):
+    """Vacancy is the interval covered by consecutive trustworthy readings."""
+    if state in ("CANCELLED", "COMPLETED", "RELEASED") or now < start:
         return state
     if now >= end:
         return "COMPLETED"
     if state == "CHECKED_IN" or occupancy == "OCCUPIED":
         return "CHECKED_IN"
-    if state == "PROTECTED" or now >= start + timedelta(seconds=grace_seconds):
+    if state == "PROTECTED":
+        return state
+    deadline = start + timedelta(seconds=grace_seconds)
+    if now >= deadline:
+        if state == "WAITING_FOR_ARRIVAL" and occupancy == "VACANT" and vacancy:
+            first, last = vacancy
+            if first <= start and last <= now < last + MAX_GAP:
+                if last >= deadline:
+                    return "RELEASED"
+                # Never release on a timer alone. Await the next heartbeat.
+                return state
         return "PROTECTED"
     return "WAITING_FOR_ARRIVAL"
 
 
-def advance(db, occupancy, grace_seconds=30, *, now=None):
+def advance(db, occupancy, grace_seconds=30, *, now=None, vacancy=None):
     """Record each transition once, even across repeated heartbeat messages."""
     if grace_seconds <= 0:
         raise ValueError("Grace period must be positive")
@@ -94,12 +107,12 @@ def advance(db, occupancy, grace_seconds=30, *, now=None):
         db.execute("BEGIN IMMEDIATE")
         due = db.execute("""
             SELECT id, start_utc, end_utc, state FROM booking_states
-            WHERE start_utc <= ? AND state NOT IN ('CANCELLED', 'COMPLETED')
+            WHERE start_utc <= ? AND state NOT IN ('CANCELLED', 'COMPLETED', 'RELEASED')
             ORDER BY start_utc
         """, (timestamp,)).fetchall()
         for number, start, end, state in due:
             target = next_state(state, datetime.fromisoformat(start), datetime.fromisoformat(end),
-                                now, occupancy, grace_seconds)
+                                now, occupancy, grace_seconds, vacancy)
             if target != state:
                 log_event(db, number, timestamp, target)
                 changes.append((number, state, target))

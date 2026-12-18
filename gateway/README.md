@@ -52,7 +52,7 @@ Within one boot, it compares elapsed device uptime against local elapsed time
 to reject samples lagging by 30 seconds or more relative to the best observed
 offset. This cannot prove the age of the first sample after startup or a new
 boot, or distinguish an unseen old boot from a new boot. A fresh receipt alone
-is insufficient to authorize a booking release. No reservation logic runs yet.
+is insufficient to authorize a booking release. See Phase 6.4 for the full release criteria.
 The database currently grows with each accepted report.
 
 ## Tests without hardware
@@ -112,14 +112,41 @@ In another terminal in the same directory, try a short meeting.
 The gateway evaluates due reservations on MQTT activity and during silence.
 A fresh, healthy OCCUPIED reading at or after the start checks the booking in,
 including when someone is already there. Presence does not establish identity.
-Otherwise the booking waits for arrival and becomes PROTECTED at the grace
-deadline (30 seconds by default, use 300 for five minutes). A late arrival
-can still check in. No automatic release is implemented. A checked-in booking
+Otherwise the booking waits for arrival. Phase 6.4 evaluates vacancy at the
+grace deadline (30 seconds by default, use 300 for five minutes). A late
+arrival can still check in to a protected booking. A checked-in booking
 remains checked in until the scheduled end, even during communication loss.
-At the end, a non-cancelled booking becomes COMPLETED.
+At the end, active bookings become COMPLETED.
 
 Run `booking.py list` again to see changes. It reads the SQLite view
 `booking_states`, which uses the latest event for each reservation.
 The underlying reservations.status column only tracks creation/cancellation.
 While the gateway is stopped, transitions pause. After restart it evaluates the
 current time and starts with UNKNOWN occupancy until fresh telemetry arrives.
+
+## Phase 6.4 — No-show release
+
+A waiting reservation can become RELEASED if consecutive healthy VACANT
+reports cover the entire grace period. Start the gateway and obtain a VACANT
+reading before the meeting starts. POSSIBLY_VACANT is insufficient. The ESP32
+uses its own ten-minute quiet timer independently of the gateway grace period.
+
+The gateway waits for an accepted report at or after the deadline. The maximum
+gap between reports is strictly under 15 seconds (10-second heartbeat plus
+margin). This is stricter than the 30-second connection timeout. A sequence
+gap, change of boot, restart, observed disconnection, sensor uncertainty or
+estimated delay over two seconds interrupts the evidence. The delay estimate
+uses the best observed offset between device uptime and local monotonic time.
+It cannot detect a constant delay already present on the first observation.
+
+If evidence is insufficient, the booking becomes PROTECTED. It cannot then
+be automatically released. CHECKED_IN also blocks release. RELEASED is final
+and frees the remaining interval for a new reservation. Use booking_states
+or booking.py list for availability, since reservations.status alone does
+not include automatic transitions. The gateway must be running to decide.
+
+Run the simulated scenarios without a broker, hardware or changes to pod.db.
+
+```bash
+.venv/bin/python -m pytest -v tests/test_gateway.py -k no_show
+```
