@@ -11,6 +11,7 @@ import time
 
 import paho.mqtt.client as mqtt
 
+from booking import advance
 from database import open_database, record
 
 TOPICS = [f"pods/pod-01/{kind}" for kind in ("occupancy", "heartbeat", "diagnostics")]
@@ -49,7 +50,8 @@ def decode(topic, payload):
 
 
 class Gateway:
-    def __init__(self, db):
+    def __init__(self, db, grace_seconds=30):
+        self.grace_seconds = grace_seconds
         self.db = db
         self.last_seen = None
         self.boot = None
@@ -64,6 +66,12 @@ class Gateway:
     def check_timeout(self, now):
         if self.last_seen is not None and now - self.last_seen >= STALE_SECONDS:
             self.invalidate("STALE: no fresh telemetry for 30 s")
+
+    def tick(self, *, now=None):
+        self.check_timeout(time.monotonic())
+        for number, old, new in advance(self.db, self.occupancy, self.grace_seconds, now=now):
+            logging.info("Reservation #%d | %s -> %s | occupancy=%s",
+                         number, old, new, self.occupancy)
 
     def receive(self, topic, payload, retained=False):
         now = time.monotonic()
@@ -122,6 +130,7 @@ def run(gateway, host, password):
     # Keep MQTT callbacks and SQLite on one thread. Wake every second even
     # when the broker has no messages so silence can trigger a timeout.
     while True:
+        gateway.tick()
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, userdata=gateway)
         client.username_pw_set("gateway", password)
         client.on_connect = on_connect
@@ -131,20 +140,26 @@ def run(gateway, host, password):
             client.connect(host, 1884, keepalive=30)
             while True:
                 rc = client.loop(timeout=1)
-                gateway.check_timeout(time.monotonic())
                 if rc != mqtt.MQTT_ERR_SUCCESS:
                     raise ConnectionError(mqtt.error_string(rc))
+                gateway.tick()
         except OSError as error:
             gateway.invalidate(f"MQTT unavailable ({error}). Retrying in 5 s")
         finally:
             client.disconnect()
-        time.sleep(5)
+        for _ in range(5):
+            gateway.tick()
+            time.sleep(1)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path(__file__).with_name("pod.db"))
+    parser.add_argument("--grace-seconds", type=int, default=30,
+                        help="Arrival grace period (demo default 30, normal 300)")
     args = parser.parse_args()
+    if args.grace_seconds <= 0:
+        parser.error("--grace-seconds must be positive")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "smart-pod-demo"
     try:
@@ -158,7 +173,7 @@ def main():
     db = open_database(args.db)
     try:
         logging.info("Broker %s:1884 | database=%s | occupancy=UNKNOWN", listener[1], args.db)
-        run(Gateway(db), listener[1], password)
+        run(Gateway(db, args.grace_seconds), listener[1], password)
     except KeyboardInterrupt:
         logging.info("Gateway stopped")
     finally:

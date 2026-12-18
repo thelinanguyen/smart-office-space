@@ -107,3 +107,26 @@ def test_vacancy_invalidated_by_fault_and_disconnect(gateway):
     gateway.invalidate("connection lost")
     assert gateway.occupancy == "UNKNOWN"
     assert gateway.last_seen is None
+
+
+def test_gateway_booking_cycle(gateway, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from booking import create, list_bookings
+
+    start = datetime(2026, 12, 17, 10, tzinfo=timezone.utc)
+    end = start + timedelta(minutes=5)
+    create(gateway.db, "A", start, end, now=start - timedelta(minutes=1))
+    monkeypatch.setattr("mqtt_handler.time.monotonic", lambda: 100)
+    gateway.receive(TOPIC, message())
+    monkeypatch.setattr("mqtt_handler.time.monotonic", lambda: 130)
+    gateway.tick(now=start)
+    assert list_bookings(gateway.db)[0][-1] == "WAITING_FOR_ARRIVAL"
+    gateway.receive(TOPIC, message(sequence=6, uptime_ms=99714))
+    gateway.tick(now=start)
+    gateway.receive(TOPIC, message(sequence=6, uptime_ms=99714))
+    gateway.tick(now=start)
+    gateway.invalidate("offline")
+    gateway.tick(now=end)
+    events = gateway.db.execute("SELECT event FROM booking_events ORDER BY id").fetchall()
+    assert [row[0] for row in events] == [
+        "CREATED", "WAITING_FOR_ARRIVAL", "CHECKED_IN", "COMPLETED"]

@@ -38,6 +38,20 @@ def open_database(path):
             event TEXT NOT NULL
         )
     """)
+    # Keep the Phase 6.2 calendar unchanged. The latest transition survives
+    # restarts and the view gives the CLI and the decision loop the same state.
+    db.execute("""
+        CREATE INDEX IF NOT EXISTS events_by_reservation
+        ON booking_events(reservation_id, id DESC)
+    """)
+    db.execute("""
+        CREATE VIEW IF NOT EXISTS booking_states AS
+        SELECT r.id, r.title, r.start_utc, r.end_utc,
+               COALESCE((SELECT NULLIF(event, 'CREATED') FROM booking_events
+                         WHERE reservation_id = r.id ORDER BY id DESC LIMIT 1),
+                        r.status) AS state
+        FROM reservations AS r
+    """)
     return db
 
 

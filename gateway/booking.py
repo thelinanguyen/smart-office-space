@@ -64,9 +64,46 @@ def cancel(db, reservation_id, *, now=None):
 
 def list_bookings(db):
     return db.execute("""
-        SELECT id, title, start_utc, end_utc, status
-        FROM reservations ORDER BY start_utc, id
+        SELECT id, title, start_utc, end_utc, state
+        FROM booking_states ORDER BY start_utc, id
     """).fetchall()
+
+
+def next_state(state, start, end, now, occupancy, grace_seconds):
+    """Decide one transition. No automatic release in Phase 6.3."""
+    if state in ("CANCELLED", "COMPLETED") or now < start:
+        return state
+    if now >= end:
+        return "COMPLETED"
+    if state == "CHECKED_IN" or occupancy == "OCCUPIED":
+        return "CHECKED_IN"
+    if state == "PROTECTED" or now >= start + timedelta(seconds=grace_seconds):
+        return "PROTECTED"
+    return "WAITING_FOR_ARRIVAL"
+
+
+def advance(db, occupancy, grace_seconds=30, *, now=None):
+    """Record each transition once, even across repeated heartbeat messages."""
+    if grace_seconds <= 0:
+        raise ValueError("Grace period must be positive")
+    now = now or datetime.now(timezone.utc)
+    timestamp = utc_text(now)
+    now = now.astimezone(timezone.utc)
+    changes = []
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        due = db.execute("""
+            SELECT id, start_utc, end_utc, state FROM booking_states
+            WHERE start_utc <= ? AND state NOT IN ('CANCELLED', 'COMPLETED')
+            ORDER BY start_utc
+        """, (timestamp,)).fetchall()
+        for number, start, end, state in due:
+            target = next_state(state, datetime.fromisoformat(start), datetime.fromisoformat(end),
+                                now, occupancy, grace_seconds)
+            if target != state:
+                log_event(db, number, timestamp, target)
+                changes.append((number, state, target))
+    return changes
 
 
 def local_time(value):

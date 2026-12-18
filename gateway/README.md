@@ -93,5 +93,33 @@ available before the start. Cancelled slots can be booked again.
 sqlite3 -header -column pod.db 'SELECT * FROM booking_events ORDER BY id DESC LIMIT 5'
 ```
 
-This calendar only records SCHEDULED and CANCELLED. No timer changes status at
-the start or end yet. Occupancy cannot check anyone in or release a booking.
+## Phase 6.3 — Timed booking transitions
+
+Restart the Python subscriber to enable the decision loop. Leave the broker
+and ESP32 running. Run one gateway for the database.
+
+```bash
+.venv/bin/python mqtt_handler.py --grace-seconds 30
+```
+
+In another terminal in the same directory, try a short meeting.
+
+```bash
+.venv/bin/python booking.py create "Demo" --in-minutes 1 --duration 2
+.venv/bin/python booking.py list
+```
+
+The gateway evaluates due reservations on MQTT activity and during silence.
+A fresh, healthy OCCUPIED reading at or after the start checks the booking in,
+including when someone is already there. Presence does not establish identity.
+Otherwise the booking waits for arrival and becomes PROTECTED at the grace
+deadline (30 seconds by default, use 300 for five minutes). A late arrival
+can still check in. No automatic release is implemented. A checked-in booking
+remains checked in until the scheduled end, even during communication loss.
+At the end, a non-cancelled booking becomes COMPLETED.
+
+Run `booking.py list` again to see changes. It reads the SQLite view
+`booking_states`, which uses the latest event for each reservation.
+The underlying reservations.status column only tracks creation/cancellation.
+While the gateway is stopped, transitions pause. After restart it evaluates the
+current time and starts with UNKNOWN occupancy until fresh telemetry arrives.
