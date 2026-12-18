@@ -26,3 +26,18 @@ small{display:block}.date{gap:6px;font-size:14px}.date input{padding:7px}
 .notice{padding:14px;background:#dbf4cd;border-radius:12px;color:#24452a}.error{background:#ffdfd8;color:#83281e}
 @media(max-width:850px){.layout{grid-template-columns:1fr;gap:0}nav,main{padding:0 14px}section,.hero{padding:18px}.row{grid-template-columns:110px minmax(0,1fr) auto}.bar{flex-wrap:wrap}}
 @media(max-width:520px){.hero{grid-template-columns:1fr}.hero div+div{padding:14px 0 0;border-left:0;border-top:1px solid #53786d}.row{grid-template-columns:1fr auto}.row div{grid-column:1}.row form{grid-column:2;grid-row:1/3}nav span{font-size:11px}}
+.sensor strong:before{content:"";display:inline-block;width:.36em;height:.36em;border-radius:50%;margin:0 .32em .14em 0;background:currentColor}
+.hero .OCCUPIED strong{color:#ffb5a7}
+.hero .UNKNOWN strong{color:#ffda8a}
+.hero footer{grid-column:1/-1;border-top:1px solid #53786d;padding-top:14px}
+.hero time{color:#ccf7a1}
+em{display:inline-block;padding:2px 8px;border-radius:8px;font:600 12px system-ui;background:#eef1f1}
+em.CHECKED_IN,em.RELEASED{color:#156144;background:#ddf6e8}
+em.PROTECTED,em.WAITING_FOR_ARRIVAL{color:#845519;background:#fff0c8}
+em.SCHEDULED{color:#31589f;background:#e6eeff}
+dialog{border:none;border-radius:18px;padding:26px;color:#163d34;max-width:min(440px,94vw);overflow-wrap:anywhere}
+dialog::backdrop{background:#102e28a6}
+dialog p{margin-bottom:24px}
+.danger,.danger:hover{color:white;background:#9f392c}
+@media(min-width:1450px){nav,main{max-width:1320px}}
+@media(max-width:850px){.hero footer{grid-column:1/-1}}

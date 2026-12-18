@@ -9,6 +9,12 @@
 #include "telemetry.h"
 #include "transport.h"
 
+#ifdef POD_AUTO_WIFI
+#include <zephyr/net/net_if.h>
+#include <zephyr/net/wifi_mgmt.h>
+#include "pod_wifi.h"
+#endif
+
 #define PREFIX "pods/pod-01/"
 static atomic_t requested = ATOMIC_INIT(EVENTS);
 static atomic_t online;
@@ -157,11 +163,42 @@ static int run_session(void)
     return rc ? rc : -ENETDOWN;
 }
 
+#ifdef POD_AUTO_WIFI
+/* Called only by the publisher. Leave association and DHCP alone while busy. */
+static void join_if_disconnected(void)
+{
+    static int64_t next_try;
+    int64_t now = k_uptime_get();
+    if (now < next_try) {
+        return;
+    }
+    struct net_if *iface = net_if_get_default();
+    struct wifi_iface_status status = {0};
+    if (!iface || net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status))
+        || (status.state != WIFI_STATE_DISCONNECTED && status.state != WIFI_STATE_INACTIVE)) {
+        return;
+    }
+    struct wifi_connect_req_params request = {
+        .ssid = pod_ssid, .ssid_length = sizeof(pod_ssid) - 1,
+        .psk = pod_psk, .psk_length = sizeof(pod_psk) - 1,
+        .security = WIFI_SECURITY_TYPE_PSK,
+        .channel = WIFI_CHANNEL_ANY, .band = WIFI_FREQ_BAND_UNKNOWN,
+        .mfp = WIFI_MFP_OPTIONAL, .timeout = 15,
+    };
+    next_try = now + 15000;
+    int rc = net_mgmt(NET_REQUEST_WIFI_CONNECT, iface, &request, sizeof(request));
+    printk("Wi-Fi join request returned %d (0 means submitted).\n", rc);
+}
+#endif
+
 static void publisher(void *a, void *b, void *c)
 {
     sys_rand_get(boot_id, sizeof(boot_id));
     while (true) {
         if (!pod_network_ready()) {
+#ifdef POD_AUTO_WIFI
+            join_if_disconnected();
+#endif
             k_sleep(K_MSEC(500));
             continue;
         }

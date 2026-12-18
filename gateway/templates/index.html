@@ -15,14 +15,44 @@
 <button class="primary">Reserve Pod 01</button></form>
 <small>Use a meeting label without personal details. All times are in Helsinki.</small></section></aside>
 </div></main>
+<dialog id="cancel" aria-labelledby="question">
+<h2 id="question">Cancel this reservation?</h2><p></p>
+<form method="dialog" class="pair"><button autofocus value="keep">Keep booking</button>
+<button value="cancel" class="danger">Cancel reservation</button></form></dialog>
 <script>
 const live = document.querySelector('#live'), sync = document.querySelector('#sync');
+const dialog = document.querySelector('#cancel');
+let pending;
+live.addEventListener('submit', event => {
+  if (!event.target.dataset.cancel) return;
+  event.preventDefault();
+  pending = event.target;
+  dialog.querySelector('p').textContent = pending.dataset.cancel;
+  dialog.returnValue = 'keep';
+  dialog.showModal();
+});
+dialog.addEventListener('close', () => {
+  if (dialog.returnValue === 'cancel') pending.submit();
+  pending = null;
+});
+function countdown(){
+  const time = live.querySelector('[data-start]');
+  if (!time) return;
+  const seconds = Math.ceil((Date.parse(time.dataset.start) - Date.now()) / 1000);
+  time.textContent = seconds > 0 && seconds < 3600 ?
+    ' · in ' + Math.floor(seconds/60) + 'm ' + seconds%60 + 's' : '';
+}
+countdown();
+setInterval(countdown, 1000);
 async function refresh(){
   try {
     const response = await fetch('/live' + location.search, {signal: AbortSignal.timeout(5000)});
     if (!response.ok) throw Error();
     const html = await response.text();
-    if (!live.contains(document.activeElement)) live.innerHTML = html;
+    if (!pending && !live.contains(document.activeElement)) {
+      live.innerHTML = html;
+      countdown();
+    }
     live.hidden = false;
     sync.textContent = 'Updates every 3 seconds';
   } catch {

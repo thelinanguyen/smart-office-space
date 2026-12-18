@@ -132,7 +132,11 @@ int main(void)
     }
 
 #ifdef CONFIG_MQTT_LIB
+#ifdef POD_AUTO_WIFI
+    printk("Automatic Wi-Fi enabled. Use wifi status to check association.\n");
+#else
     printk("Use wifi connect to enable MQTT. Sensing runs independently.\n");
+#endif
 #endif
     printk("PIR warming up...\n");
     int64_t ready_ms = k_uptime_get() + 60000;

@@ -114,3 +114,31 @@ Run the scheduler tests from the firmware directory.
 cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_schedule.c -o /tmp/pod-schedule
 /tmp/pod-schedule
 ```
+
+## Optional automatic Wi-Fi association
+
+For the Ubuntu checkout with the sibling zephyrproject workspace, first
+configure the demo broker as above. Close Minicom and connect only the target
+board. From the repository root run
+
+```bash
+bash firmware/install-wifi.sh
+```
+
+Enter the 2.4 GHz WPA2-Personal SSID and passphrase at the local prompts.
+The script creates a private wifi.json next to broker.conf, builds into
+build_pod_auto_wifi and asks before flashing. The profile uses hexadecimal
+encoding, which is reversible. Protect it, the generated header, board and
+build products as credentials. Never commit or distribute them.
+
+On boot the publisher checks the Wi-Fi interface and requests association
+when inactive or disconnected. It waits at least 15 seconds between attempts
+and leaves an in-progress association and DHCP alone. A successful request
+only means the driver accepted it. Verify with `wifi status`, `net iface`,
+`telemetry` and a new heartbeat after reset without typing a connect command.
+An intentional shell disconnect will also trigger another attempt.
+
+The IP in broker.conf remains compiled into the firmware. After a network
+change update the broker configuration and rebuild. For manual-only firmware,
+move wifi.json out of the config directory and make a pristine connected
+build as above. The original build_pod_mqtt directory is left intact.

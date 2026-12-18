@@ -25,8 +25,8 @@ def test_calendar(tmp_path):
     assert client.get("/?day=oops").status_code == 400
 
 
-@pytest.mark.parametrize("age,health,expected", [(1,"OK","Vacant"), (31,"OK","Unknown"),
-                                                (1,"FAILED","Unknown")])
+@pytest.mark.parametrize("age,health,expected", [(1,"OK","Vacant"), (31,"OK","Offline"),
+                                                (1,"FAILED","Sensor fault")])
 def test_sensor_display(tmp_path, age, health, expected):
     path = tmp_path / "sensor.db"
     db = open_database(path)
@@ -46,3 +46,41 @@ def test_helsinki_offsets():
     for day in ("2027-03-28", "2027-10-31"):
         with pytest.raises(ValueError):
             local_start(day, "03:30")
+
+
+def test_upcoming_reservation_display(tmp_path):
+    client = create_app(tmp_path / "next.db").test_client()
+    client.get("/")
+    with client.session_transaction() as session:
+        token = session["token"]
+    day = (datetime.now(LOCAL).date() + timedelta(days=2)).isoformat()
+    client.post("/bookings", data=dict(day=day, clock="10:30", minutes="15",
+                                       title="Upcoming", token=token))
+    html = client.get("/live?day=" + day).text
+    assert "Next · Upcoming" in html and "data-start=" in html
+    assert 'data-cancel="#1 · Upcoming · 10:30"' in html
+    assert "<strong>Unreserved</strong>" in html
+
+
+@pytest.mark.parametrize("state,health,expected", [
+    ("WAITING", "DEGRADED", "Initializing"),
+    ("CHECKING", "OK", "Checking"),
+    ("CHECKING", "DEGRADED", "Checking"),
+    ("OCCUPIED", "OK", "Occupied"),
+    ("POSSIBLY_VACANT", "OK", "Occupied — verifying vacancy"),
+    ("POSSIBLY_VACANT", "DEGRADED", "Unknown"),
+    ("VACANT", "DEGRADED", "Unknown"),
+    ("WAITING", "FAILED", "Sensor fault"),
+])
+def test_display_only(tmp_path, state, health, expected):
+    from mqtt_handler import Gateway
+    from test_gateway import TOPIC, message
+
+    path = tmp_path / "labels.db"
+    db = open_database(path)
+    gateway = Gateway(db)
+    gateway.receive(TOPIC, message(occupancy=state, sensor_health=health))
+    assert gateway.occupancy == ("OCCUPIED" if state == "OCCUPIED" else "UNKNOWN")
+    db.close()
+    html = create_app(path).test_client().get("/live").text
+    assert f"<strong>{expected}</strong>" in html

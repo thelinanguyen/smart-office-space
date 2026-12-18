@@ -1,18 +1,19 @@
 <div class="hero">
-<div><span>Physical occupancy</span><strong>{{occupancy|title}}</strong>
-{% if fresh %}{{sample.occupancy|replace('_',' ')|title}} · Sensor {{sample.sensor_health}} · {{age}}s ago
-{% elif sample %}Stale · Last report {{sample.received_utc|local('%d %b %H:%M:%S')}}
+<div class="sensor {{tone}}"><span>Physical occupancy</span><strong>{{label}}</strong>
+{% if fresh %}Sensor {{sample.sensor_health}} · {{age}}s ago
+{% elif sample %}Signal stale · Last report {{sample.received_utc|local('%d %b %H:%M:%S')}}
 {% else %}Awaiting first report{% endif %}</div>
 <div><span>Booking now</span><strong>{{'Reserved' if active else 'Unreserved'}}</strong>
-{{active.title if active else 'No active reservation'}}</div>
+{% if active %}{{active.title}} · {{active.state|replace('_',' ')|title}}{% else %}No active reservation{% endif %}</div>
+{% if upcoming %}<footer>Next · {{upcoming.title}} · {{upcoming.start_utc|local('%d %b %H:%M')}} <time data-start="{{upcoming.start_utc}}"></time></footer>{% endif %}
 </div>
 <section><div class="bar"><h2>{{'Today' if day==today else day.strftime('%a, %d %b')}}</h2>
 <form action="/" method="get" class="date"><input aria-label="Schedule date" name="day" type="date" value="{{day}}" required><button>View</button></form></div>
 {% for b in bookings %}
 <div class="row"><b>{{b.start_utc|local}} – {{b.end_utc|local}}</b>
-<div>{{b.title}}<small>#{{b.id}} · {{b.state|replace('_',' ')|title}}</small></div>
+<div>{{b.title}}<small>#{{b.id}} · <em class="{{b.state}}">{{b.state|replace('_',' ')|title}}</em></small></div>
 {% if b.state=='SCHEDULED' and b.start_utc > now %}
-<form method="post" action="/bookings/{{b.id}}/cancel" onsubmit="return confirm('Cancel reservation #{{b.id}}?')">
+<form method="post" action="/bookings/{{b.id}}/cancel" data-cancel="#{{b.id}} · {{b.title}} · {{b.start_utc|local}}">
 <input type="hidden" name="token" value="{{session.token}}"><input type="hidden" name="day" value="{{day}}"><button>Cancel</button></form>
 {% endif %}</div>
 {% else %}<p>No reservations for this date.</p>{% endfor %}

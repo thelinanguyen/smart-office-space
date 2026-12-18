@@ -1,0 +1,3 @@
+#pragma once
+static const uint8_t pod_ssid[] = { @ssid_bytes@ 0 };
+static const uint8_t pod_psk[] = { @psk_bytes@ 0 };

@@ -1,6 +1,7 @@
 """Receive pod-01 event telemetry. Run with the gateway virtual environment."""
 
 import argparse
+import fcntl
 from datetime import datetime, timezone
 import json
 import logging
@@ -112,7 +113,10 @@ class Gateway:
             self.vacancy = None
         else:
             first = received_at
-            if (self.vacancy and self.boot == sample["boot_id"]
+            # Only heartbeats extend a window. A state announcement can be
+            # the first message after a brief reconnect with no sequence gap.
+            if (topic == "pods/pod-01/heartbeat" and self.vacancy
+                    and self.boot == sample["boot_id"]
                     and sample["sequence"] == self.sequence + 1):
                 elapsed = now - self.last_seen
                 interval = (received_at - self.vacancy[1]).total_seconds()
@@ -194,6 +198,12 @@ def main():
         parser.error(f"{error}. Start mqtt-demo.sh first")
     if not listener or not password:
         parser.error("Missing listener or gateway password. Check mqtt-demo.sh")
+    # Only one process may advance bookings for this database.
+    owner = args.db.open("ab")
+    try:
+        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        parser.error("Gateway already running for this database. Stop it first.")
     db = open_database(args.db)
     try:
         logging.info("Broker %s:1884 | database=%s | occupancy=UNKNOWN", listener[1], args.db)

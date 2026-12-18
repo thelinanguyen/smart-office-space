@@ -23,6 +23,26 @@ def local_start(day, clock):
     return local.astimezone(timezone.utc)
 
 
+def display_label(sample, fresh):
+    """Presentation only. Booking decisions use Gateway.occupancy independently."""
+    if sample is None:
+        return "Awaiting data"
+    if not fresh:
+        return "Offline"
+    health = sample["sensor_health"]
+    state = sample["occupancy"]
+    if health == "FAILED":
+        return "Sensor fault"
+    if state == "WAITING":
+        return "Initializing"
+    if state == "CHECKING":
+        return "Checking"
+    if health != "OK":
+        return "Unknown"
+    return {"VACANT": "Vacant", "OCCUPIED": "Occupied",
+            "POSSIBLY_VACANT": "Occupied — verifying vacancy"}.get(state, "Unknown")
+
+
 def snapshot(db, day, now):
     start = datetime.combine(day, datetime.min.time(), LOCAL)
     stop = start + timedelta(days=1)
@@ -34,17 +54,20 @@ def snapshot(db, day, now):
         SELECT title, state FROM booking_states WHERE start_utc <= ? AND end_utc > ?
         AND state NOT IN ('COMPLETED', 'CANCELLED', 'RELEASED')
     """, (utc_text(now), utc_text(now))).fetchone()
+    upcoming = db.execute("""
+        SELECT title, start_utc FROM booking_states
+        WHERE state = 'SCHEDULED' AND start_utc > ? ORDER BY start_utc LIMIT 1
+    """, (utc_text(now),)).fetchone()
     sample = db.execute("SELECT * FROM telemetry ORDER BY id DESC LIMIT 1").fetchone()
     age = (now - datetime.fromisoformat(sample["received_utc"])).total_seconds() if sample else None
     fresh = age is not None and 0 <= age < STALE_SECONDS
-    occupancy = "UNKNOWN"
-    if fresh and sample["sensor_health"] == "OK" and sample["occupancy"] in ("OCCUPIED", "VACANT"):
-        occupancy = sample["occupancy"]
+    label = display_label(sample, fresh)
+    tone = "VACANT" if label == "Vacant" else "OCCUPIED" if label.startswith("Occupied") else "UNKNOWN"
     events = db.execute("""
         SELECT e.occurred_utc, e.event, r.title FROM booking_events e
         JOIN reservations r ON r.id=e.reservation_id ORDER BY e.id DESC LIMIT 5
     """).fetchall()
-    return dict(day=day, bookings=bookings, active=active, occupancy=occupancy,
+    return dict(upcoming=upcoming, day=day, bookings=bookings, active=active, label=label, tone=tone,
                 sample=sample, fresh=fresh, age=int(age) if fresh else None,
                 events=events, now=utc_text(now), today=now.astimezone(LOCAL).date())
 
@@ -117,5 +140,6 @@ def create_app(path=DEFAULT_DB):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+    parser.add_argument("--port", type=int, default=5000)
     args = parser.parse_args()
-    create_app(args.db).run(host="127.0.0.1", port=5000)
+    create_app(args.db).run(host="127.0.0.1", port=args.port)

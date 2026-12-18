@@ -134,7 +134,7 @@ def test_gateway_booking_cycle(gateway, monkeypatch):
 
 @pytest.mark.parametrize("scenario", [
     "vacant", "occupied", "failed", "uncertain", "gap", "reboot", "restart",
-    "offline", "delay", "missing", "late_start",
+    "offline", "delay", "missing", "late_start", "fast_reconnect",
 ])
 def test_no_show(gateway, monkeypatch, scenario):
     from datetime import datetime, timedelta, timezone
@@ -177,7 +177,10 @@ def test_no_show(gateway, monkeypatch, scenario):
         uptime = 700000 + second * 1000 - 4000 * int(scenario == "delay" and second == 15)
         payload = message(occupancy=state, sensor_health=health, sequence=sequence,
                           boot_id=boot, uptime_ms=uptime)
-        gateway.receive(TOPIC, payload, received_at=now)
+        # Firmware starts every MQTT session with a state announcement,
+        # even when the boot ID, sequence and measured state are continuous.
+        topic = TOPICS[0] if scenario == "fast_reconnect" and second == 15 else TOPIC
+        gateway.receive(topic, payload, received_at=now)
         gateway.tick(now=now)
 
     expected = {"vacant": "RELEASED", "occupied": "CHECKED_IN"}.get(scenario, "PROTECTED")

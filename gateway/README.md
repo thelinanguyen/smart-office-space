@@ -182,3 +182,41 @@ a broker disconnect. The last sample may appear fresh until 30 seconds pass.
 The independent MQTT process owns release decisions. Keep both processes on
 the same database for a live demo. Times use Europe/Helsinki and the form
 rejects ambiguous or skipped local times at daylight saving transitions.
+
+## Start the demo from one terminal
+
+After the first broker setup and Python dependency installation, run from
+the repository root on Ubuntu. Stop any previous standalone Flask and gateway
+processes before switching. The original demo broker can remain running.
+
+```bash
+python3 gateway/start.py
+```
+
+The launcher reads the previously configured address, starts the broker
+if needed, then starts the subscriber and local dashboard. Open
+[Pod 01](http://127.0.0.1:5000/). Use `--grace-seconds 300` for five minutes.
+Ctrl+C stops only children started by this command. A pre-existing broker
+is left alone. If a managed process exits, restart the launcher. An external
+broker can be restarted independently while the gateway retries.
+
+The dashboard displays an upcoming reservation countdown in the last hour
+using the browser clock. Its signal indicator reflects report freshness.
+Follow [the Wi-Fi setup guide](../firmware/README.md#optional-automatic-wi-fi-association)
+once to enable joining without the serial shell.
+
+From gateway/ run `.venv/bin/python -m pytest -q tests/stack_smoke.py` to
+exercise startup, device restart simulation, broker interruption and recovery
+on localhost with temporary databases. Requires free loopback ports 1884
+and 5059. These tests do not exercise physical radio reconnection.
+
+## Interpreting the live status
+
+Initializing means warm-up. Checking means healthy or still accumulating
+samples without a confirmed decision. Occupied — verifying vacancy keeps
+the previous presence visible during the quiet period. These labels do not
+confirm an arrival or authorize release. Offline means no recent telemetry
+for 30 seconds. A new gateway with no reports displays Awaiting data.
+Sensor fault means a fresh failure report. For the release algorithm, a
+repeated VACANT announcement restarts the evidence window, even if a quick
+Wi-Fi reconnect did not cause a sequence gap.

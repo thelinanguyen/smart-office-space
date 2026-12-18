@@ -79,3 +79,52 @@ to avoid changing the demo calendar.
 All 59 automated tests passed at this checkpoint, including five dashboard
 cases covering form handling, status freshness and Helsinki time conversion.
 The browser exercise did not test a network outage or an ESP32 restart.
+
+## Phase 6.7 · Recovery checks
+
+- The ESP32 connected build compiled with a temporary WPA2 profile on the
+  DOIT DevKit V1 target. No physical Wi-Fi association was tested by the build.
+- The isolated stack test started Mosquitto, the gateway and Flask, published
+  an occupied reading and simulated a new boot with CHECKING. The web response
+  changed from Occupied to Checking. Both local listeners closed on shutdown.
+- The external broker interruption test stopped a loopback Mosquitto instance,
+  checked the gateway's UNKNOWN log, started a new instance and verified
+  resubscription and receipt of another heartbeat.
+- The separate 30-second silence and duplicate-message test passed.
+
+### Physical recovery on 18 December 2026
+
+| Trial | Evidence | Conclusion |
+| --- | --- | --- |
+| Power cycle | Last report 15:51:32, stale dashboard while off, new boot at sequence 1 received 15:52:51 with 6,580 ms uptime | Automatic startup worked without a shell join command. Uptime measures time until the sample, not the exact end-to-end delay. |
+| Radio disconnect | Issued one Zephyr `wifi disconnect` while powered. Sequence 80 arrived at 16:04:02.141 and 81 at 16:04:09.055 with the same boot ID. Serial monitoring observed rejoin and MQTT within about 5.6 s of the command. | Recovery without a reboot passed. The 6.914 s between receipts includes time before disconnect. There was no active booking during this trial. |
+| Stationary after startup | The operator reported sitting at the desk. CHECKING persisted from 15:53:45 until OCCUPIED at 15:58:49 following deliberate movement. | Detection while stationary remains a limitation. The test did not time the movement itself. |
+
+### Booking decisions and dashboard
+
+A regression test reproduced an erroneous release after a fast reconnect
+during a simulated no-show. The boot ID and sequence remained continuous.
+The firmware sends a new occupancy announcement at session start. Only healthy,
+timely VACANT heartbeats now extend an existing window. A fresh announcement
+starts a new window, so the affected reservation became PROTECTED on retest.
+
+The display uses Initializing during warm-up, Checking during evaluation,
+Occupied — verifying vacancy for a healthy POSSIBLY_VACANT reading, and
+Offline for a report at least 30 seconds old. Offline indicates missing
+recent evidence, not proof of a specific failure. The booking engine still
+treats all four as UNKNOWN. The dashboard reads SQLite independently and
+can take up to the timeout plus its refresh interval to show signal loss.
+
+### Remaining physical trials
+
+| Trial | Procedure | Required observation |
+| --- | --- | --- |
+| T04 and T05 | Confirm check-in, sit still, then briefly leave and return | Keep CHECKED_IN until the end |
+| T07 | With power off, disconnect the ultrasonic sensor, then restart and run a test booking | Invalid evidence must block release |
+| T08 | Interrupt Wi-Fi during a vacant booking's grace period | Record the interruption and verify PROTECTED |
+| T13 | Walk past an otherwise vacant pod during a test booking | Check for false check-in |
+| T14 | Place a backpack on the chair without sitting down | Record false presence or uncertainty separately |
+| T15 | Leave the gateway running through a checked-in meeting's end | Record exactly one COMPLETED transition |
+
+Use separate reservations and independent observation times. Record unexpected
+results as well as passes. Simulations do not establish physical accuracy.
