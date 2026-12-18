@@ -150,3 +150,35 @@ Run the simulated scenarios without a broker, hardware or changes to pod.db.
 ```bash
 .venv/bin/python -m pytest -v tests/test_gateway.py -k no_show
 ```
+
+## Phases 6.5 and 6.6 — Local calendar and dashboard
+
+Keep Mosquitto and the MQTT gateway running for live measurements and timed
+transitions. In another terminal, from the gateway directory, run
+
+```bash
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python app.py
+```
+
+Open [the local dashboard](http://127.0.0.1:5000/). This development server
+binds to loopback only. Stop it with Ctrl+C. To practice calendar operations
+with a separate database, use `.venv/bin/python app.py --db practice.db`.
+A standalone practice database has no sensor updates or timed transitions.
+
+1. Pick a future Helsinki date and start time, a duration in minutes and a
+   generic meeting label. Submit the form to create a reservation.
+2. Try an overlapping time. The same booking code as the CLI rejects it.
+3. Cancel the future reservation and inspect recent booking activity.
+
+Flask serves the initial page and handles form submissions. The browser
+requests /live every three seconds to refresh the schedule, current status
+and latest events without clearing the new reservation form. The schedule
+date only filters the reservation list. Occupancy and booking now refer to
+the present. Unreserved means there is no active calendar entry.
+
+The web process reads accepted SQLite samples. It cannot immediately observe
+a broker disconnect. The last sample may appear fresh until 30 seconds pass.
+The independent MQTT process owns release decisions. Keep both processes on
+the same database for a live demo. Times use Europe/Helsinki and the form
+rejects ambiguous or skipped local times at daylight saving transitions.

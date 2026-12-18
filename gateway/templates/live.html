@@ -1,0 +1,22 @@
+<div class="hero">
+<div><span>Physical occupancy</span><strong>{{occupancy|title}}</strong>
+{% if fresh %}{{sample.occupancy|replace('_',' ')|title}} · Sensor {{sample.sensor_health}} · {{age}}s ago
+{% elif sample %}Stale · Last report {{sample.received_utc|local('%d %b %H:%M:%S')}}
+{% else %}Awaiting first report{% endif %}</div>
+<div><span>Booking now</span><strong>{{'Reserved' if active else 'Unreserved'}}</strong>
+{{active.title if active else 'No active reservation'}}</div>
+</div>
+<section><div class="bar"><h2>{{'Today' if day==today else day.strftime('%a, %d %b')}}</h2>
+<form action="/" method="get" class="date"><input aria-label="Schedule date" name="day" type="date" value="{{day}}" required><button>View</button></form></div>
+{% for b in bookings %}
+<div class="row"><b>{{b.start_utc|local}} – {{b.end_utc|local}}</b>
+<div>{{b.title}}<small>#{{b.id}} · {{b.state|replace('_',' ')|title}}</small></div>
+{% if b.state=='SCHEDULED' and b.start_utc > now %}
+<form method="post" action="/bookings/{{b.id}}/cancel" onsubmit="return confirm('Cancel reservation #{{b.id}}?')">
+<input type="hidden" name="token" value="{{session.token}}"><input type="hidden" name="day" value="{{day}}"><button>Cancel</button></form>
+{% endif %}</div>
+{% else %}<p>No reservations for this date.</p>{% endfor %}
+</section>
+<section><h2>Recent booking activity</h2>
+{% for e in events %}<div class="row"><time>{{e.occurred_utc|local('%d %b %H:%M:%S')}}</time><div>{{e.title}} · {{e.event|replace('_',' ')|capitalize}}</div></div>
+{% else %}<p>Booking events will appear here.</p>{% endfor %}</section>

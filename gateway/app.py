@@ -1,0 +1,121 @@
+"""Loopback dashboard. The independent MQTT process owns timed transitions."""
+import argparse
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+import secrets
+from zoneinfo import ZoneInfo
+
+from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+
+from booking import cancel, create, utc_text
+from database import open_database
+from mqtt_handler import STALE_SECONDS
+
+LOCAL = ZoneInfo("Europe/Helsinki")
+DEFAULT_DB = Path(__file__).with_name("pod.db")
+
+
+def local_start(day, clock):
+    wall = datetime.strptime(f"{day} {clock}", "%Y-%m-%d %H:%M")
+    local = wall.replace(tzinfo=LOCAL)
+    if local.utcoffset() != local.replace(fold=1).utcoffset():
+        raise ValueError("Choose a time outside the daylight saving clock change.")
+    return local.astimezone(timezone.utc)
+
+
+def snapshot(db, day, now):
+    start = datetime.combine(day, datetime.min.time(), LOCAL)
+    stop = start + timedelta(days=1)
+    bookings = db.execute("""
+        SELECT * FROM booking_states WHERE start_utc < ? AND end_utc > ?
+        ORDER BY start_utc, id
+    """, (utc_text(stop), utc_text(start))).fetchall()
+    active = db.execute("""
+        SELECT title, state FROM booking_states WHERE start_utc <= ? AND end_utc > ?
+        AND state NOT IN ('COMPLETED', 'CANCELLED', 'RELEASED')
+    """, (utc_text(now), utc_text(now))).fetchone()
+    sample = db.execute("SELECT * FROM telemetry ORDER BY id DESC LIMIT 1").fetchone()
+    age = (now - datetime.fromisoformat(sample["received_utc"])).total_seconds() if sample else None
+    fresh = age is not None and 0 <= age < STALE_SECONDS
+    occupancy = "UNKNOWN"
+    if fresh and sample["sensor_health"] == "OK" and sample["occupancy"] in ("OCCUPIED", "VACANT"):
+        occupancy = sample["occupancy"]
+    events = db.execute("""
+        SELECT e.occurred_utc, e.event, r.title FROM booking_events e
+        JOIN reservations r ON r.id=e.reservation_id ORDER BY e.id DESC LIMIT 5
+    """).fetchall()
+    return dict(day=day, bookings=bookings, active=active, occupancy=occupancy,
+                sample=sample, fresh=fresh, age=int(age) if fresh else None,
+                events=events, now=utc_text(now), today=now.astimezone(LOCAL).date())
+
+
+def create_app(path=DEFAULT_DB):
+    import sqlite3
+    app = Flask(__name__)
+    app.config.update(SECRET_KEY=secrets.token_hex(32), TRUSTED_HOSTS=["127.0.0.1", "localhost"],
+                      MAX_CONTENT_LENGTH=8192, SESSION_COOKIE_SAMESITE="Strict")
+
+    def connection():
+        if "db" not in g:
+            g.db = open_database(path)
+            g.db.row_factory = sqlite3.Row
+        return g.db
+
+    @app.teardown_appcontext
+    def close(error):
+        if "db" in g:
+            g.db.close()
+
+    @app.template_filter("local")
+    def local(value, fmt="%H:%M"):
+        return datetime.fromisoformat(value).astimezone(LOCAL).strftime(fmt)
+
+    @app.get("/", endpoint="home")
+    @app.get("/live")
+    def dashboard():
+        now = datetime.now(LOCAL)
+        try:
+            day = date.fromisoformat(request.args.get("day", now.date().isoformat()))
+            data = snapshot(connection(), day, now)
+        except (ValueError, OverflowError):
+            abort(400)
+        session.setdefault("token", secrets.token_hex(24))
+        default = (now + timedelta(minutes=10)).strftime("%H:%M") if day == now.date() else "09:00"
+        response = app.make_response(render_template(
+            "live.html" if request.path == "/live" else "index.html", default=default, **data))
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.post("/bookings")
+    @app.post("/bookings/<int:number>/cancel")
+    def change(number=None):
+        if not session.get("token") or request.form.get("token") != session["token"]:
+            abort(403, "Refresh the dashboard and try again.")
+        day = request.form["day"]
+        try:
+            day = date.fromisoformat(day).isoformat()
+        except ValueError:
+            abort(400)
+        try:
+            if number is None:
+                start = local_start(day, request.form["clock"])
+                minutes = int(request.form["minutes"])
+                if not 1 <= minutes <= 1440:
+                    raise ValueError("Choose a duration between 1 and 1440 minutes.")
+                number = create(connection(), request.form["title"], start, start + timedelta(minutes=minutes))
+                flash(f"Reservation #{number} created.", "ok")
+            else:
+                cancel(connection(), number)
+                flash(f"Reservation #{number} cancelled.", "ok")
+        except (ValueError, OverflowError) as error:
+            flash(str(error), "error")
+        return redirect(url_for("home", day=day), code=303)
+
+    return app
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+    args = parser.parse_args()
+    create_app(args.db).run(host="127.0.0.1", port=5000)

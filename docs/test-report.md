@@ -63,3 +63,19 @@ From `gateway/`, `.venv/bin/python -m pytest -q` passed 54 tests including
 missing messages, check-in protection and rebooking. One successful physical
 run does not establish a false-release rate. Physical fault injection and
 repeated trials with stationary occupants remain outstanding.
+
+## Phases 6.5–6.6 · Local calendar and dashboard
+
+On 18 December 2026 the Ubuntu dashboard showed a fresh occupied reading,
+no current reservation and the released T03 reservation. The operator
+confirmed that the browser rejected a conflicting booking. The local
+booking history also shows cancellations for reservations 4 and 5.
+
+To repeat, follow the dashboard instructions in [the gateway guide](../gateway/README.md).
+Create a future meeting, try an overlapping time, then cancel the original
+and check that the interval can be reused. Use a separate practice database
+to avoid changing the demo calendar.
+
+All 59 automated tests passed at this checkpoint, including five dashboard
+cases covering form handling, status freshness and Helsinki time conversion.
+The browser exercise did not test a network outage or an ESP32 restart.
