@@ -115,6 +115,16 @@ recent evidence, not proof of a specific failure. The booking engine still
 treats all four as UNKNOWN. The dashboard reads SQLite independently and
 can take up to the timeout plus its refresh interval to show signal loss.
 
+### T06 and T15 · Occupied at start and meeting completion
+
+On 18 December 2026 a second subscriber used the real ESP32 stream and
+a temporary SQLite calendar. Heartbeat 104 reported OCCUPIED at 16:06:49.
+A 14-second reservation checked in at 16:06:52.198 and completed exactly
+once at 16:07:06.138 Helsinki time. Heartbeat 105 still indicated occupancy.
+This verifies that the end time completes a checked-in reservation even
+if the pod remains occupied. It does not identify who was present. The
+test neither published sensor messages nor changed the main calendar.
+
 ### Remaining physical trials
 
 | Trial | Procedure | Required observation |
@@ -124,7 +134,6 @@ can take up to the timeout plus its refresh interval to show signal loss.
 | T08 | Interrupt Wi-Fi during a vacant booking's grace period | Record the interruption and verify PROTECTED |
 | T13 | Walk past an otherwise vacant pod during a test booking | Check for false check-in |
 | T14 | Place a backpack on the chair without sitting down | Record false presence or uncertainty separately |
-| T15 | Leave the gateway running through a checked-in meeting's end | Record exactly one COMPLETED transition |
 
 Use separate reservations and independent observation times. Record unexpected
 results as well as passes. Simulations do not establish physical accuracy.
