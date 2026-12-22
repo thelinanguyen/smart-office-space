@@ -61,6 +61,7 @@ the timer. Separate breaks never add up.
 | --- | --- |
 | Empty pod throughout the grace period | The gateway released a three-minute booking 30.707 seconds after it began. |
 | Checked-in occupant sat still and then stepped away | The booking remained checked in until the scheduled end. |
+| Checked-in occupant left the pod and stayed away | With vacancy confirmed, the gateway automatically released the remaining booking time when the continuous absence reached the limit. |
 | Missing ultrasonic echo | The dashboard showed a sensor fault and the gateway protected the booking. |
 | Brief ESP32 Wi-Fi interruption during the grace period | The device reconnected without rebooting. The gateway protected the booking despite a fresh vacancy report. |
 
