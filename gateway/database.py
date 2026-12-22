@@ -1,4 +1,9 @@
-"""SQLite storage for telemetry and the single-pod calendar."""
+"""Store sensor reports and reservation history in SQLite.
+
+Create the tables and the booking_states view used by the gateway and
+dashboard. Check boot IDs, sequence numbers and uptime against saved
+reports so duplicate or outdated messages cannot refresh occupancy.
+"""
 
 import sqlite3
 

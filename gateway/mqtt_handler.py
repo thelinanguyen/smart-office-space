@@ -1,4 +1,9 @@
-"""Receive pod-01 event telemetry. Run with the gateway virtual environment."""
+"""Receive ESP32 reports over MQTT and evaluate bookings for Pod 01.
+
+Validate incoming reports, track their freshness and build a continuous
+interval of confirmed vacancy. Keep checking deadlines during silence
+so bookings can end even when the device stops reporting.
+"""
 
 import argparse
 import fcntl

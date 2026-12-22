@@ -1,4 +1,10 @@
-"""Local calendar for Pod 01. All database timestamps use UTC."""
+"""Manage reservations for Pod 01 and provide a command-line calendar.
+
+The dashboard and CLI share the same overlap and cancellation checks.
+The gateway calls advance() to apply timed transitions using occupancy
+and vacancy evidence. Each transition adds an event to the booking history.
+"""
+
 import argparse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path

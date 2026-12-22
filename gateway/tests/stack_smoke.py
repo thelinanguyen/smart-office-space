@@ -1,4 +1,10 @@
-"""Integration check on loopback with isolated credentials and database."""
+"""Exercise demo startup, shutdown and recovery on the laptop.
+
+Use temporary databases and local services to simulate an ESP32 restart
+and a broker interruption. These tests require Mosquitto and free loopback
+ports 1884 and 5059.
+"""
+
 import os
 import socket
 import sqlite3

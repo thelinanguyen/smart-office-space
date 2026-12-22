@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Start the local demo stack. Ctrl+C stops only children of this launcher."""
+"""Launch the local Smart Pod demo from one terminal.
+
+Reuse the configured MQTT broker or start it if needed. Run the subscriber
+and dashboard as separate processes sharing one SQLite database. On exit,
+stop only the processes started by this launcher.
+"""
+
 import argparse
 import os
 from pathlib import Path

@@ -1,3 +1,10 @@
+/*
+ * Estimate occupancy from timestamped PIR and distance readings.
+ * Apply a median filter and measure distance changes over two time windows.
+ * Confirm vacancy only after sustained quiet with stable distance readings.
+ * The caller supplies the clock so recorded samples can be replayed offline.
+ */
+
 #include "occupancy.h"
 
 _Static_assert(STABLE_RANGE_MM < MEDIUM_MOTION_MM && MEDIUM_MOTION_MM <= SHORT_MOTION_MM,

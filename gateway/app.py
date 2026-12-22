@@ -1,4 +1,10 @@
-"""Loopback dashboard. The independent MQTT process owns timed transitions."""
+"""Serve the Pod 01 calendar and live status on the local Flask dashboard.
+
+Convert Helsinki booking times to UTC and pass reservation changes to
+booking.py. Read the latest reports and events from SQLite for display.
+The MQTT gateway handles timed decisions even when the browser is closed.
+"""
+
 import argparse
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path

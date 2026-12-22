@@ -1,3 +1,9 @@
+/*
+ * Define the snapshot shared by the sensing loop and the MQTT publisher.
+ * The loop calls telemetry_update() to copy the detector state and raw
+ * readings together so they describe the same sampling instant.
+ */
+
 #pragma once
 #include "../occupancy.h"
 

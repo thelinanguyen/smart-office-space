@@ -1,3 +1,9 @@
+/*
+ * Define the occupancy detector's input conventions, thresholds and states.
+ * Each detector instance keeps its own reading history and quiet timer,
+ * so firmware and offline tests can use the same interface.
+ */
+
 #ifndef SMART_POD_OCCUPANCY_H
 #define SMART_POD_OCCUPANCY_H
 

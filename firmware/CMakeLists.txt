@@ -6,6 +6,14 @@ project(smart_pod)
 
 target_sources(app PRIVATE src/main.c src/occupancy.c)
 
+option(POD_LED_CHECK "Replay simulated occupancy on the external LEDs offline" OFF)
+if(POD_LED_CHECK)
+    if(CONFIG_MQTT_LIB)
+        message(FATAL_ERROR "Use a separate offline build for POD_LED_CHECK")
+    endif()
+    target_compile_definitions(app PRIVATE POD_LED_CHECK=1)
+endif()
+
 if(CONFIG_MQTT_LIB)
     include(mqtt.cmake)
     target_sources(app PRIVATE src/communication/telemetry.c)

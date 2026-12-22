@@ -1,3 +1,10 @@
+/*
+ * Publish the latest sensor snapshot from a dedicated Zephyr thread.
+ * Copy the snapshot under a short lock, then release it before formatting
+ * JSON or waiting for MQTT acknowledgements. The telemetry shell command
+ * selects the reporting mode and starts the one-minute comparison.
+ */
+
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>

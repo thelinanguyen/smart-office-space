@@ -1,3 +1,9 @@
+/*
+ * Expose the MQTT session operations used by the telemetry thread.
+ * The caller checks network readiness, connects to the broker, publishes
+ * messages and closes the session before reconnecting.
+ */
+
 #pragma once
 #include <stdbool.h>
 

@@ -1,6 +1,7 @@
 # Zephyr build artifacts
 build/
 build-*/
+build_*/
 zephyrproject/
 
 # Python
@@ -14,10 +15,19 @@ __pycache__/
 .env.*
 secrets.conf
 wifi_credentials.conf
+wifi.json
+*.key
+smart-pod-demo/
 
 # Runtime databases
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
 
 .vscode
+
+# Per-run measurements and manually labelled observations
+experiments/runs/
+experiments/*.log
+minicom.cap

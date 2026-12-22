@@ -1,4 +1,10 @@
-"""Optional local integration test. Requires a free 127.0.0.1:1884."""
+"""Test MQTT delivery and the silence timeout with a local broker.
+
+Send invalid, valid and duplicate messages and check what reaches SQLite.
+The test uses temporary credentials and a separate database. It needs
+Mosquitto and a free loopback port 1884.
+"""
+
 from contextlib import contextmanager
 import os
 from pathlib import Path

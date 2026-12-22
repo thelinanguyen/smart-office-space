@@ -1,3 +1,10 @@
+"""Check how simulated MQTT messages affect occupancy and bookings.
+
+Feed reports directly to the gateway to exercise replay rejection,
+timeouts, restarts and the evidence required to release a no-show.
+These tests run without a broker or ESP32.
+"""
+
 import json
 
 import pytest

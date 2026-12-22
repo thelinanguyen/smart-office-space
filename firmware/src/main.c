@@ -1,3 +1,10 @@
+/*
+ * Run the ESP32 sensing loop and drive the status LEDs.
+ * After PIR warm-up, combine the current motion level, captured rising
+ * edges and ultrasonic distance in each call to occupancy_update().
+ * Connected builds also pass the latest reading to the MQTT publisher.
+ */
+
 #include <errno.h>
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -92,6 +99,32 @@ static void update_led(int64_t now_ms)
     gpio_pin_set_dt(&led, on);
 }
 
+#ifdef POD_LED_CHECK
+/* Advance the detector's clock in sample increments, pausing only at
+ * the three observations. No live data or MQTT in this build. */
+static void check_vacancy_led(void)
+{
+    printk("Offline LED check - simulated PIR and distance\n");
+    show_indicator(DARK);
+    k_sleep(K_SECONDS(1));
+    const int departure_ms = 5000;
+    const int end_ms = departure_ms + VACANCY_TIME_MS;
+    for (int t = 0; t <= end_ms; t += SAMPLE_INTERVAL_MS) {
+        /* Simulate a 100 mm movement, then a steady echo with PIR low. */
+        occupancy_update(&detector, t, t < departure_ms, t < 2000 ? 500 : 400);
+        update_led(t);
+        if (t == departure_ms || t == end_ms - SAMPLE_INTERVAL_MS || t == end_ms) {
+            printk("Simulated %s health=%s quiet_ms=%lld\n",
+                   state_names[detector.state], health_names[detector.health],
+                   (long long)detector.quiet_ms);
+            if (t < end_ms) {
+                k_sleep(K_SECONDS(2));
+            }
+        }
+    }
+}
+#endif
+
 static int init_failed(const char *reason)
 {
     detector.health = SENSOR_FAILED;
@@ -148,6 +181,10 @@ int main(void)
             k_sleep(K_SECONDS(1));
         }
     }
+#ifdef POD_LED_CHECK
+    check_vacancy_led();
+    return 0; /* Leave the final LED on until reset. */
+#endif
     while (k_uptime_get() < ready_ms) {
         telemetry_update(&detector, k_uptime_get(), -1, false, -1, -ENODATA);
         update_led(k_uptime_get());

@@ -1,3 +1,10 @@
+/*
+ * Manage the connection to the local broker with Zephyr's MQTT client.
+ * Process network events while waiting for the broker to accept a connection
+ * or acknowledge a QoS 1 publication. Return errors to the publisher so it
+ * can retry the session.
+ */
+
 #include <errno.h>
 #include <string.h>
 #include <zephyr/kernel.h>

@@ -1,3 +1,9 @@
+/*
+ * Decide which messages are due for a given time and detector state.
+ * The publisher uses the returned flags to send raw samples, state changes,
+ * fault updates or heartbeats. Comparison mode runs both reporting schedules.
+ */
+
 #pragma once
 
 #include <stdbool.h>

@@ -1,3 +1,9 @@
+"""Check the Flask dashboard using a test client and simulated readings.
+
+Exercise reservation forms, status labels, upcoming bookings and Helsinki
+daylight saving transitions without opening a browser.
+"""
+
 from datetime import datetime, timedelta, timezone
 
 import pytest

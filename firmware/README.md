@@ -1,43 +1,118 @@
-# Smart pod firmware
+# Smart Pod firmware
 
-The standalone build prints sensor CSV over USB. The connected build runs
-the same sensor and LED logic while a separate thread publishes MQTT. It
-keeps the serial shell available for Wi-Fi commands and disables the CSV
-stream. The [one-message test](mqtt_test/README.md) remains available.
+The DOIT ESP32 DevKit V1 runs C firmware on Zephyr RTOS. It combines PIR
+motion and ultrasonic distance readings to estimate occupancy and drive
+three status LEDs. In the connected build, a separate thread publishes
+reports over MQTT so sensing can continue while the network is unavailable.
+The [Ubuntu gateway](../gateway/README.md) uses those reports to make
+booking decisions.
+
+## Where to start reading
+
+Follow a reading from the sensors to the broker in the first five rows.
+
+| File | Role |
+| --- | --- |
+| [src/main.c](src/main.c) | Initializes the hardware, captures PIR pulses, reads distance and updates the LEDs. |
+| [src/occupancy.c](src/occupancy.c) and [occupancy.h](src/occupancy.h) | Filter readings, track movement and decide when sustained quiet confirms vacancy. The header defines thresholds and states. |
+| [src/communication/telemetry.c](src/communication/telemetry.c) and [telemetry.h](src/communication/telemetry.h) | Share the latest sensor snapshot with the publisher thread and format it as JSON. |
+| [src/communication/schedule.h](src/communication/schedule.h) | Selects which state changes, diagnostics, heartbeats or raw readings to send. |
+| [src/communication/transport.c](src/communication/transport.c) and [transport.h](src/communication/transport.h) | Connect to the MQTT broker, publish messages and wait for acknowledgements. |
+
+### Configuration and tests
+
+| File or folder | Purpose |
+| --- | --- |
+| [app.overlay](app.overlay) | Maps the sensors and LEDs to ESP32 pins in Zephyr’s devicetree. |
+| [prj.conf](prj.conf) and [CMakeLists.txt](CMakeLists.txt) | Enable the base Zephyr features and select the source files for each build. |
+| [mqtt.cmake](mqtt.cmake), [broker.h.in](broker.h.in) and [wifi.h.in](wifi.h.in) | Generate private configuration headers from local settings at build time. |
+| [install-wifi.sh](install-wifi.sh) and [setup_wifi.py](setup_wifi.py) | Save a Wi-Fi profile, build the connected firmware and prompt before flashing. |
+| [mqtt_test/](mqtt_test/README.md) | Contains a separate one-message connectivity test. The main connected build also uses this folder’s [network settings](mqtt_test/prj.conf). |
+| [tests/](tests/) | Contains C tests for the occupancy detector and message scheduler that run on a laptop. |
+
+## Choose a build
+
+| Goal | Build directory | What to expect |
+| --- | --- | --- |
+| [Run the complete prototype](#connected-build) | `build_pod_auto_wifi` or `build_pod_mqtt` | Live sensors, LEDs, MQTT and a serial shell |
+| [Inspect sensor readings](#offline-build) | `build_detection` | Live sensors, LEDs and CSV output over USB |
+| [Check the green LED](#quick-vacancy-led-check) | `build_led_check` | Simulated readings and a visible LED sequence |
+| [Test only the broker connection](mqtt_test/README.md) | `build_mqtt_test` | One diagnostic message per boot, with retries on error |
+
+First, follow the [hardware and workspace guide](../docs/hardware-setup.md).
+The commands assume `smart-pod-booking/` and `zephyrproject/` are sibling
+directories. Close Minicom before flashing. Each flash replaces the program
+on the board, so keep the build directories separate.
 
 ## Connected build
 
-Start the demo broker with the laptop's current Wi-Fi IPv4 address from
-the repository root, unless it is already running.
+From the repository root, start the broker unless it is already running.
+Replace `192.168.0.108` throughout this guide with the laptop’s Wi-Fi IPv4
+address. Leave the broker terminal open.
 
-```sh
+```bash
 bash gateway/mqtt-demo.sh 192.168.0.108
 ```
 
-From the Zephyr workspace, build using the same networking configuration
-as the one-message test. The broker address and device key come from
-the broker's local configuration directory. Rebuild after changing either.
-Keep the build folder private. It contains credentials. The connection
-uses plain MQTT on a trusted local network.
+Choose **one** of the following setup methods. Both embed the broker address
+and device key in the firmware. If either changes, update the broker settings,
+rebuild and flash again. Keep the profile, generated headers and build products
+private. Use a trusted lab network because MQTT traffic is unencrypted.
 
-```sh
+### Optional automatic Wi-Fi association
+
+For the usual demo setup, connect only the target board. In a second terminal
+at the repository root, run the installer.
+
+```bash
+bash firmware/install-wifi.sh
+```
+
+Enter the 2.4 GHz WPA2-Personal network name and passphrase at the prompts.
+The installer saves `wifi.json` beside `broker.conf` in the local
+`smart-pod-demo` configuration directory. Its hexadecimal encoding is
+reversible. The installer then builds into `build_pod_auto_wifi` and asks
+before flashing.
+
+After reset, the firmware automatically attempts to join Wi-Fi. It waits
+at least 15 seconds between attempts and lets an existing connection or
+address request finish. A manual disconnect also triggers another attempt.
+
+### Build with west
+
+For direct control over the build, start in the Zephyr workspace.
+
+```bash
 source .venv/bin/activate
 umask 077
-west build -b doit_esp32_devkit_v1/esp32/procpu -d build_pod_mqtt ../smart-pod-booking/firmware -- -DEXTRA_CONF_FILE=mqtt_test/prj.conf
+west build -b doit_esp32_devkit_v1/esp32/procpu -d build_pod_mqtt \
+  ../smart-pod-booking/firmware -- -DEXTRA_CONF_FILE=mqtt_test/prj.conf
 west flash -d build_pod_mqtt
 ```
 
-In a separate laptop terminal subscribe before connecting the ESP32.
+This build also enables automatic connection if `wifi.json` exists. To use
+manual connection only, move the profile out of the configuration directory
+and rebuild with `west build -p always` using the arguments above.
 
-```sh
+### Verify the connection
+
+Open Minicom at 115200 baud on the USB port reported during flashing.
+If the build has no saved profile, enter the following command at the
+Zephyr prompt after each reset. Keep serial logging off because the
+passphrase can appear on screen.
+
+```text
+wifi connect --ssid "NETWORK" --key-mgmt 1 --passphrase "PASSWORD"
+```
+
+Check `wifi status` for association, `net iface` for an IPv4 address and
+`telemetry` for `MQTT online, mode event`. In a laptop terminal, verify
+that fresh reports arrive.
+
+```bash
 XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/smart-pod-demo" \
   mosquitto_sub -h 192.168.0.108 -p 1884 -t 'pods/pod-01/#' -v
 ```
-
-Open Minicom on the flash port at 115200 baud without logging.
-Enter `wifi connect --ssid "NETWORK" --key-mgmt 1 --passphrase "PASSWORD"`
-for WPA2-Personal. The command can be visible on screen. Connect manually
-after each reset. Sensor warm-up takes 60 seconds from boot.
 
 ## Messages
 
@@ -57,33 +132,53 @@ an outage or delayed acknowledgement can be skipped. If sensor updates
 stop for more than 3.5 seconds, the worker reports WAITING with FAILED
 health and preserves the last observation timestamp.
 
-Expect WAITING during warm-up, then CHECKING. Movement can establish
-OCCUPIED. POSSIBLY_VACANT still protects occupancy. The vacancy timer
-remains 10 minutes. A future booking service must verify fresh, healthy
-evidence before releasing any reservation. Missing messages indicate
-uncertainty.
+During the first 60 seconds, the PIR warms up and the detector reports
+`WAITING`. It then enters `CHECKING`. Movement can establish `OCCUPIED`.
+During a quiet period, `POSSIBLY_VACANT` means verification is still in
+progress. The detector requires ten minutes of quiet to confirm `VACANT`.
+The [gateway](../gateway/mqtt_handler.py) separately checks whether healthy
+vacancy reports cover the booking’s arrival grace period.
 
 ## Offline build
 
-From the Zephyr workspace, omit the extra configuration for CSV logging.
+From the Zephyr workspace, build without the networking configuration.
 
-```sh
+```bash
+source .venv/bin/activate
 west build -b doit_esp32_devkit_v1/esp32/procpu -d build_detection ../smart-pod-booking/firmware
 west flash -d build_detection
 ```
 
-From this firmware directory, run the occupancy tests without a board.
+After warm-up, open the serial port at 115200 baud to inspect CSV readings.
+This build does not publish to the dashboard. Flash the connected build
+again before running a live booking demo.
+
+## Quick vacancy LED check
+
+Close Minicom. From the Zephyr workspace with the virtual environment active,
+use a separate offline build. Have your normal firmware available to restore.
 
 ```sh
-cc -std=c11 -Wall -Wextra -Werror -Isrc src/occupancy.c tests/test_occupancy.c -o /tmp/pod-test
-/tmp/pod-test
+west build -b doit_esp32_devkit_v1/esp32/procpu -d build_led_check ../smart-pod-booking/firmware -- -DPOD_LED_CHECK=ON
+west flash -d build_led_check
 ```
+
+The startup sequence flashes green, yellow and red. After a one-second dark
+gap, expect red for two seconds, yellow for two seconds, then steady green.
+The test feeds simulated motion and quiet readings through the detector,
+advancing its clock in 200 ms steps. The final green checks the normal
+`VACANT` and `OK` path at 600,000 ms of quiet. Live sensing and MQTT are
+inactive. Reset repeats the test.
+
+Restore the previous connected image with `west flash --no-rebuild -d build_pod_auto_wifi`
+if that is your usual build directory.
 
 ## Compare telemetry strategies
 
 After MQTT connects and the 60-second PIR warm-up ends, enter
-`telemetry compare` at the Minicom prompt. Keep the subscriber on
-`pods/pod-01/#`. Both strategies use the same live sensor stream for
+`telemetry compare` at the Minicom prompt. Run this with no active booking. Raw
+messages share the sequence counter with event messages, so the gateway
+can see gaps during the comparison. Both strategies use the same stream for
 60 seconds. The command reports totals in Minicom, then switches back
 to event mode automatically. Losing the broker cancels the comparison.
 
@@ -108,37 +203,14 @@ MQTT headers, retransmissions and network overhead. Run each mode alone
 with packet capture for independent bandwidth measurements. The combined
 test shares one MQTT connection and cannot measure isolated network costs.
 
-Run the scheduler tests from the firmware directory.
+## Run tests without an ESP32
+
+From the `firmware/` directory, compile and run both suites with a C11 compiler.
 
 ```sh
+cc -std=c11 -Wall -Wextra -Werror -Isrc src/occupancy.c tests/test_occupancy.c -o /tmp/pod-test
+/tmp/pod-test
+
 cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_schedule.c -o /tmp/pod-schedule
 /tmp/pod-schedule
 ```
-
-## Optional automatic Wi-Fi association
-
-For the Ubuntu checkout with the sibling zephyrproject workspace, first
-configure the demo broker as above. Close Minicom and connect only the target
-board. From the repository root run
-
-```bash
-bash firmware/install-wifi.sh
-```
-
-Enter the 2.4 GHz WPA2-Personal SSID and passphrase at the local prompts.
-The script creates a private wifi.json next to broker.conf, builds into
-build_pod_auto_wifi and asks before flashing. The profile uses hexadecimal
-encoding, which is reversible. Protect it, the generated header, board and
-build products as credentials. Never commit or distribute them.
-
-On boot the publisher checks the Wi-Fi interface and requests association
-when inactive or disconnected. It waits at least 15 seconds between attempts
-and leaves an in-progress association and DHCP alone. A successful request
-only means the driver accepted it. Verify with `wifi status`, `net iface`,
-`telemetry` and a new heartbeat after reset without typing a connect command.
-An intentional shell disconnect will also trigger another attempt.
-
-The IP in broker.conf remains compiled into the firmware. After a network
-change update the broker configuration and rebuild. For manual-only firmware,
-move wifi.json out of the config directory and make a pristine connected
-build as above. The original build_pod_mqtt directory is left intact.

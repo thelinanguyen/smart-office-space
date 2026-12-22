@@ -1,3 +1,10 @@
+"""Check calendar rules and reservation transitions with controlled times.
+
+Exercise overlapping and adjacent slots, cancellations, late arrivals
+and meeting completion. Reopen test databases to check persistence and
+simulate a failed event write to verify transaction rollback.
+"""
+
 from datetime import datetime, timedelta, timezone
 import sqlite3
 
