@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="714" viewBox="0 0 1200 714" role="img" aria-labelledby="title desc">
+  <title id="title">Smart Pod Booking system architecture</title>
+  <desc id="desc">PIR and ultrasonic sensors feed an ESP32 running Zephyr. The detector drives local LEDs and publishes occupancy, health and heartbeats over Wi-Fi to Mosquitto on Ubuntu. The Python gateway validates reports and manages bookings in SQLite. A local browser uses Flask to read status and create or cancel reservations through the same database.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M0 0 10 5 0 10Z" fill="#387264"/>
+    </marker>
+    <style>
+      text{font-family:"DejaVu Sans",Arial,sans-serif;fill:#123f35}
+      .heading{font-size:24px;font-weight:bold}
+      .name{font-size:21px;font-weight:bold}
+      .note{font-size:17px;fill:#375d53}
+      .tag{font-size:15px;font-weight:bold;letter-spacing:1.6px;fill:#00694e}
+      .box{fill:white;stroke:#b7cfc4;stroke-width:1.5}
+      .flow{fill:none;stroke:#387264;stroke-width:2.5;marker-end:url(#arrow)}
+      .both{marker-start:url(#arrow)}
+      .icon{fill:none;stroke:#00765c;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+  </defs>
+  <rect width="1200" height="714" rx="22" fill="#f7f9f6"/>
+  <text x="36" y="52" font-size="32" font-weight="bold">Smart Pod Booking</text>
+  <text x="1164" y="49" text-anchor="end" class="tag">SYSTEM ARCHITECTURE</text>
+  <rect x="26" y="82" width="466" height="606" rx="20" fill="#e1efe6"/>
+  <rect x="650" y="82" width="524" height="606" rx="20" fill="#e5eeef"/>
+
+  <!-- Physical pod -->
+  <text x="51" y="123" class="heading">Pod hardware</text>
+  <rect class="box" x="50" y="154" width="198" height="112" rx="14"/>
+  <rect class="box" x="270" y="154" width="198" height="112" rx="14"/>
+  <g class="icon">
+    <path d="M130 198h38m-34 0a15 15 0 0 1 30 0m-24-11 5 11m13-11-5 11m-4-15v15"/>
+    <rect x="342" y="172" width="54" height="28" rx="4"/>
+    <circle cx="357" cy="186" r="9"/><circle cx="381" cy="186" r="9"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="149" y="227" class="name">PIR sensor</text>
+    <text x="149" y="251" class="note">Motion</text>
+    <text x="369" y="227" class="name">HC-SR04</text>
+    <text x="369" y="251" class="note">Distance</text>
+  </g>
+  <path class="flow" d="M149 266V317"/>
+  <path class="flow" d="M369 266V317"/>
+  <rect x="50" y="320" width="418" height="164" rx="16" fill="#123f35"/>
+  <g text-anchor="middle">
+    <text x="259" y="359" class="heading" style="fill:#ccf7a1">ESP32 · Zephyr RTOS</text>
+    <text x="259" y="391" font-size="19" style="fill:white">Filter readings and infer occupancy</text>
+    <path d="M78 413H440" stroke="#54796d"/>
+    <text x="259" y="454" font-size="19" style="fill:white">Publish updates in a separate thread</text>
+  </g>
+  <path class="flow" d="M259 484V545"/>
+  <rect class="box" x="50" y="548" width="418" height="114" rx="14"/>
+  <text x="259" y="585" text-anchor="middle" class="name">Local status LEDs</text>
+  <g class="note">
+    <circle cx="80" cy="624" r="9" fill="#00835e"/><text x="97" y="630">Vacant</text>
+    <circle cx="197" cy="624" r="9" fill="#d34939"/><text x="214" y="630">Occupied</text>
+    <circle cx="331" cy="624" r="9" fill="#edb126"/><text x="348" y="630">Uncertain</text>
+  </g>
+  <!-- Only the wireless link crosses the device boundary. -->
+  <path class="flow" d="M468 448H571V204H671"/>
+  <rect x="499" y="269" width="144" height="112" rx="14" fill="#f7f9f6"/>
+  <g text-anchor="middle">
+    <path class="icon" d="M553 292q18-16 36 0m-30 6q12-11 24 0m-18 6q6-5 12 0"/>
+    <circle cx="571" cy="310" r="2.5" fill="#00765c"/>
+    <text x="571" y="337" class="name">Wi-Fi</text>
+    <text x="571" y="363" class="note">MQTT QoS 1</text>
+  </g>
+  <!-- Ubuntu processes -->
+  <text x="674" y="123" class="heading">Ubuntu laptop</text>
+  <rect class="box" x="674" y="154" width="476" height="98" rx="14"/>
+  <rect class="box" x="674" y="292" width="476" height="101" rx="14"/>
+  <rect class="box" x="674" y="437" width="476" height="92" rx="14"/>
+  <rect class="box" x="674" y="575" width="208" height="87" rx="14"/>
+  <rect class="box" x="946" y="575" width="204" height="87" rx="14"/>
+  <g text-anchor="middle">
+    <text class="name" x="912" y="194">Mosquitto MQTT broker</text>
+    <text class="note" x="912" y="225">Occupancy, diagnostics and heartbeats</text>
+    <text class="name" x="912" y="332">Python gateway</text>
+    <text class="note" x="912" y="364">Validate reports and apply booking rules</text>
+    <text class="name" x="912" y="474">SQLite database</text>
+    <text class="note" x="912" y="504">Sensor reports, reservations and events</text>
+    <text class="name" x="778" y="610">Flask app</text>
+    <text class="note" x="778" y="640">Calendar and status</text>
+    <text class="name" x="1048" y="610">Web browser</text>
+    <text class="note" x="1048" y="640">Local dashboard</text>
+  </g>
+  <path class="flow" d="M912 252V289"/>
+  <path class="flow both" d="M912 396V434"/>
+  <path class="flow both" d="M778 532V572"/>
+  <path class="flow both" d="M885 619H943"/>
+</svg>

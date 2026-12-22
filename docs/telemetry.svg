@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="414" viewBox="0 0 1000 414" role="img" aria-labelledby="title description">
+  <title id="title">MQTT traffic in three 60-second comparison runs</title>
+  <desc id="description">Periodic reporting sent 900 acknowledged messages with 188,929 payload bytes. Event reporting sent 20 messages with 3,004 payload bytes. The two charts have independent scales starting at zero.</desc>
+  <rect width="1000" height="414" fill="#f3f6f1" rx="18"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#153f35">
+    <text x="35" y="46" font-size="16" font-weight="bold" letter-spacing="2">SMART POD  /  MQTT BENCHMARK</text>
+    <text x="35" y="89" font-size="32" font-weight="bold">MQTT reporting over three 60-second runs</text>
+    <path d="M35 113H965 M500 134V344 M35 360H965" stroke="#bfd3cc" stroke-width="1.5"/>
+    <g font-size="20" font-weight="bold">
+      <text x="35" y="152">Acknowledged publications</text>
+      <text x="535" y="152">JSON payload bytes</text>
+    </g>
+    <g font-size="17">
+      <text x="35" y="196">Periodic</text><text x="462" y="196" text-anchor="end">900</text>
+      <text x="35" y="262">Event-driven</text><text x="462" y="262" text-anchor="end">20</text>
+      <text x="535" y="196">Periodic</text><text x="962" y="196" text-anchor="end">188,929</text>
+      <text x="535" y="262">Event-driven</text><text x="962" y="262" text-anchor="end">3,004</text>
+    </g>
+    <path d="M35 217h427 M535 217h427" stroke="#58776f" stroke-width="16"/>
+    <path d="M35 283h427 M535 283h427" stroke="#dae6e0" stroke-width="16"/>
+    <path d="M35 283h9.489 M535 283h6.789" stroke="#00785c" stroke-width="16"/>
+    <g fill="#00694e" font-size="22" font-weight="bold">
+      <text x="35" y="334">97.78% fewer messages</text>
+      <text x="535" y="334">98.41% fewer payload bytes</text>
+    </g>
+    <text x="35" y="392" font-size="16">Each chart starts at zero. Byte counts exclude MQTT headers, lower protocol layers and retries.</text>
+  </g>
+</svg>
