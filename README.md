@@ -37,7 +37,7 @@ Steady yellow means the detector is uncertain. Blinking yellow signals a sensor 
    A Flask dashboard lets users reserve the pod, cancel future bookings
    and see physical occupancy alongside calendar status.
 
-[System architecture](docs/architecture.md) · [Design decisions](docs/design-decisions.md) · [Requirements and evidence](docs/requirements.md)
+[System architecture](docs/architecture.md)
 
 ### When does a booking get released?
 
