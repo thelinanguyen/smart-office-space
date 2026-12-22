@@ -1,0 +1,4 @@
+run,seconds,periodic_messages,event_messages,periodic_json_bytes,event_json_bytes,source
+A,60,300,6,61036,867,Operator serial log
+B,60,300,8,63693,1213,20261218T141845Z/traffic.txt
+C,60,300,6,64200,924,20261218T142223Z/traffic.txt
