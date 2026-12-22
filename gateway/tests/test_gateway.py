@@ -195,3 +195,54 @@ def test_no_show(gateway, monkeypatch, scenario):
     if scenario == "vacant":
         assert db.execute("SELECT COUNT(*) FROM booking_events WHERE event='RELEASED'").fetchone() == (1,)
         create(db, "Replacement", start + timedelta(minutes=1), end, now=now)
+
+
+@pytest.mark.parametrize("minutes,limit,interruption", [
+    (30, 660, None), (60, 1200, None), (30, 660, "return"),
+    (30, 660, "fault"), (30, 660, "gap"), (30, 660, "reconnect"),
+    (30, 660, "quiet_reset"), (30, 660, "unconfirmed"),
+])
+def test_continuous_absence(gateway, monkeypatch, minutes, limit, interruption):
+    from datetime import datetime, timedelta, timezone
+    from booking import create, list_bookings
+
+    start = datetime(2026, 12, 18, 8, tzinfo=timezone.utc)
+    end = start + timedelta(minutes=minutes)
+    create(gateway.db, "A", start, end, now=start)
+    monkeypatch.setattr("mqtt_handler.time.monotonic", lambda: 100 + second)
+    # Interrupt just before release. Even a high device quiet counter cannot
+    # bridge a fault, missing report or repeated MQTT state announcement.
+    reset = 630 if interruption else 0
+    if interruption == "quiet_reset":
+        # Motion between two POSSIBLY_VACANT heartbeats.
+        reset = 300
+    release = reset + limit
+    if interruption == "unconfirmed":
+        release = limit + 10
+    previous = None
+    for second in range(0, release + 1, 10):
+        now = start + timedelta(seconds=second)
+        if interruption == "gap" and second == 620:
+            continue
+        quiet = second
+        if interruption in ("return", "quiet_reset") and second >= reset:
+            quiet -= reset
+        state = "VACANT" if quiet >= 600 else "POSSIBLY_VACANT"
+        if second == 0 or (interruption == "return" and second == reset):
+            state = "OCCUPIED"
+        if interruption == "unconfirmed" and second < release and second:
+            state = "POSSIBLY_VACANT"
+        health = "FAILED" if interruption == "fault" and second == 620 else "OK"
+        announcement = state != previous or (interruption == "reconnect" and second == reset)
+        previous = state
+        gateway.receive(TOPICS[0] if announcement else TOPIC,
+                        message(sequence=1 + second // 10, uptime_ms=100000 + second * 1000,
+                                quiet_ms=quiet * 1000, occupancy=state, sensor_health=health),
+                        received_at=now)
+        gateway.tick(now=now)
+        expected = "CHECKED_IN" if second < release else "RELEASED"
+        assert list_bookings(gateway.db)[0][-1] == expected, second
+
+    gateway.tick(now=now)
+    assert gateway.db.execute("SELECT COUNT(*) FROM booking_events WHERE event='RELEASED'").fetchone() == (1,)
+    create(gateway.db, "Replacement", now, end, now=now)

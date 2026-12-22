@@ -100,7 +100,8 @@ silence. The following rules apply to a booking that has started.
 
 | Situation | Booking decision |
 | --- | --- |
-| Healthy occupancy is confirmed, including when someone is already there | Check in the booking and keep it until the scheduled end. |
+| Healthy occupancy is confirmed, including when someone is already there | Check in the booking. |
+| After check-in, confirmed vacancy and continuous quiet for at least 11 minutes or one-third of the original duration, whichever is longer | Release the remaining time. |
 | Presence is uncertain at the start | Wait for arrival during the grace period. |
 | Healthy vacancy reports cover the start through the deadline | Release the remaining time once a qualifying report arrives at or after the deadline. |
 | Evidence is insufficient at the deadline | Protect the booking. A late arrival can still check in. |
@@ -110,6 +111,14 @@ The ESP32 needs **ten minutes of quiet** to confirm vacancy. The gateway’s
 **30-second demo grace period** starts at the scheduled booking time.
 Thus, a no-show release requires confirmed vacancy by the time the meeting
 starts. A single vacant reading at the deadline is insufficient.
+
+After check-in, the gateway counts the ESP32's continuous quiet time
+(`quiet_ms`), including vacancy confirmation, capped by uninterrupted healthy
+reports since check-in. Detected activity resets the timer. A missing report,
+sensor fault or restart starts a new observation window. Release requires a
+fresh `VACANT` report at or beyond the limit. For a 30-minute booking this
+takes at least 11 minutes, and for a 60-minute booking it takes 20 minutes.
+A very still occupant can look absent to the sensors.
 
 Only consecutive heartbeats can extend an existing vacancy interval.
 Reports must be less than 15 seconds apart. A sequence gap, restart,

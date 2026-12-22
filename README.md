@@ -41,18 +41,19 @@ Steady yellow means the detector is uncertain. Blinking yellow signals a sensor 
 
 ### When does a booking get released?
 
-Two timers answer different questions.
+Three timers govern booking releases.
 
 | Timer | What it controls |
 | --- | --- |
 | **10 minutes of quiet** on the ESP32 | The detector confirms vacancy when the PIR signal stays low and distance readings remain stable. |
 | **30 seconds from the booking start** on the gateway | The demo gives the occupant time to arrive. Healthy vacancy reports must cover the entire grace period, including a report at or after the deadline. |
+| **11 minutes or one-third of the original booking, whichever is longer** | After check-in, one continuous quiet period of this length and confirmed vacancy release the remaining time. |
 
 For a no-show release, the pod must already be confirmed vacant when the
 booking starts. A reconnect starts a new observation interval, so reports
-after the reconnect cannot establish what happened earlier. Once the gateway
-checks someone in, the reservation lasts until its scheduled end, even if
-they step away.
+after the reconnect cannot establish what happened earlier. After check-in, the ten minutes needed
+to confirm vacancy count toward the absence limit. A detected return resets
+the timer. Separate breaks never add up.
 
 ## Experiment results
 

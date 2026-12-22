@@ -78,13 +78,20 @@ def list_bookings(db):
 MAX_GAP = timedelta(seconds=15)  # 10 s heartbeat plus scheduling margin
 
 
-def next_state(state, start, end, now, occupancy, grace_seconds, vacancy=None):
+def next_state(state, start, end, now, occupancy, grace_seconds, vacancy=None, absence=None):
     """Vacancy is the interval covered by consecutive trustworthy readings."""
     if state in ("CANCELLED", "COMPLETED", "RELEASED") or now < start:
         return state
     if now >= end:
         return "COMPLETED"
-    if state == "CHECKED_IN" or occupancy == "OCCUPIED":
+    if state == "CHECKED_IN":
+        if occupancy == "VACANT" and absence:
+            first, last = absence
+            limit = max(timedelta(minutes=11), (end - start) / 3)
+            if last <= now < last + MAX_GAP and last - max(first, start) >= limit:
+                return "RELEASED"
+        return state
+    if occupancy == "OCCUPIED":
         return "CHECKED_IN"
     if state == "PROTECTED":
         return state
@@ -101,7 +108,7 @@ def next_state(state, start, end, now, occupancy, grace_seconds, vacancy=None):
     return "WAITING_FOR_ARRIVAL"
 
 
-def advance(db, occupancy, grace_seconds=30, *, now=None, vacancy=None):
+def advance(db, occupancy, grace_seconds=30, *, now=None, vacancy=None, absence=None):
     """Record each transition once, even across repeated heartbeat messages."""
     if grace_seconds <= 0:
         raise ValueError("Grace period must be positive")
@@ -118,7 +125,7 @@ def advance(db, occupancy, grace_seconds=30, *, now=None, vacancy=None):
         """, (timestamp,)).fetchall()
         for number, start, end, state in due:
             target = next_state(state, datetime.fromisoformat(start), datetime.fromisoformat(end),
-                                now, occupancy, grace_seconds, vacancy)
+                                now, occupancy, grace_seconds, vacancy, absence)
             if target != state:
                 log_event(db, number, timestamp, target)
                 changes.append((number, state, target))

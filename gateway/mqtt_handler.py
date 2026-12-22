@@ -7,7 +7,7 @@ so bookings can end even when the device stops reporting.
 
 import argparse
 import fcntl
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import os
@@ -60,7 +60,9 @@ class Gateway:
         self.grace_seconds = grace_seconds
         self.db = db
         self.last_seen = None
-        self.vacancy = None
+        self.vacancy = self.absence = None
+        self.last_received = None
+        self.previous_state = None
         self.sequence = None
         self.boot = None
         self.clock_offset = None
@@ -69,7 +71,7 @@ class Gateway:
     def invalidate(self, reason):
         self.last_seen = None
         self.occupancy = "UNKNOWN"
-        self.vacancy = None
+        self.vacancy = self.absence = None
         logging.warning("%s | occupancy=UNKNOWN", reason)
 
     def check_timeout(self, now):
@@ -77,9 +79,13 @@ class Gateway:
             self.invalidate("STALE: no fresh telemetry for 30 s")
 
     def tick(self, *, now=None):
+        now = now or datetime.now(timezone.utc)
         self.check_timeout(time.monotonic())
         for number, old, new in advance(self.db, self.occupancy, self.grace_seconds,
-                                        now=now, vacancy=self.vacancy):
+                                        now=now, vacancy=self.vacancy, absence=self.absence):
+            if new == "CHECKED_IN":
+                # Discard any quiet time observed before this check-in.
+                self.absence = (now, now)
             logging.info("Reservation #%d | %s -> %s | occupancy=%s",
                          number, old, new, self.occupancy)
 
@@ -93,7 +99,7 @@ class Gateway:
         try:
             sample = decode(topic, payload)
         except ValueError as error:
-            self.vacancy = None
+            self.vacancy = self.absence = None
             logging.warning("Ignored %s | %s", topic, error)
             return
 
@@ -103,7 +109,7 @@ class Gateway:
         if sample["boot_id"] == self.boot:
             delay = offset - self.clock_offset
             if delay >= STALE_SECONDS:
-                self.vacancy = None
+                self.vacancy = self.absence = None
                 logging.warning("Ignored delayed sample")
                 return
             offset = min(offset, self.clock_offset)
@@ -112,29 +118,49 @@ class Gateway:
             logging.warning("Ignored duplicate, out-of-order sample or old boot")
             return
 
-        # A break starts a new evidence window. Never bridge a missing
-        # publication, clock jump, gateway outage or device restart.
-        if sample["occupancy"] != "VACANT" or sample["sensor_health"] != "OK" or delay > 2:
-            self.vacancy = None
-        else:
-            first = received_at
-            # Only heartbeats extend a window. A state announcement can be
-            # the first message after a brief reconnect with no sequence gap.
-            if (topic == "pods/pod-01/heartbeat" and self.vacancy
-                    and self.boot == sample["boot_id"]
-                    and sample["sequence"] == self.sequence + 1):
-                elapsed = now - self.last_seen
-                interval = (received_at - self.vacancy[1]).total_seconds()
-                if (0 < elapsed < MAX_GAP.total_seconds() and 0 < interval < MAX_GAP.total_seconds()
-                        and abs(interval - elapsed) < 1 and abs(delay) <= 2):
-                    first = self.vacancy[0]
+        state = sample["occupancy"]
+        health = sample["sensor_health"]
+        heartbeat = topic == "pods/pod-01/heartbeat"
+        continuous = False
+        if (self.last_seen is not None and self.boot == sample["boot_id"]
+                and sample["sequence"] == self.sequence + 1):
+            elapsed = now - self.last_seen
+            interval = (received_at - self.last_received).total_seconds()
+            continuous = (0 < elapsed < MAX_GAP.total_seconds()
+                          and 0 < interval < MAX_GAP.total_seconds()
+                          and abs(interval - elapsed) < 1 and abs(delay) <= 2)
+
+        # No-shows require confirmed vacancy for the entire arrival window.
+        # A state announcement can be the first message after a reconnect.
+        healthy = health == "OK" and abs(delay) <= 2
+        if healthy and state == "VACANT":
+            first = self.vacancy[0] if continuous and heartbeat and self.vacancy else received_at
             self.vacancy = (first, received_at)
+        else:
+            self.vacancy = None
+
+        # After check-in, quiet time includes the detector's confirmation
+        # period. Only forward transitions toward vacancy preserve the window.
+        transition = topic == "pods/pod-01/occupancy" and (self.previous_state, state) in (
+            ("OCCUPIED", "POSSIBLY_VACANT"), ("POSSIBLY_VACANT", "VACANT"),
+            ("OCCUPIED", "VACANT"))
+        if healthy and state in ("OCCUPIED", "POSSIBLY_VACANT", "VACANT"):
+            first = received_at
+            returned = state == "OCCUPIED" and self.previous_state != "OCCUPIED"
+            if self.absence and continuous and (heartbeat or transition) and not returned:
+                first = self.absence[0]
+                # A brief movement can reset quiet_ms between heartbeats.
+                if sample["quiet_ms"] < (received_at - first).total_seconds() * 1000:
+                    first = received_at - timedelta(milliseconds=sample["quiet_ms"])
+            self.absence = (first, received_at)
+        else:
+            self.absence = None
+        self.last_received = received_at
+        self.previous_state = state
         self.sequence = sample["sequence"]
         self.boot = sample["boot_id"]
         self.clock_offset = offset
         self.last_seen = now
-        state = sample["occupancy"]
-        health = sample["sensor_health"]
         # Keep the original reading in SQLite even if it is inconclusive.
         self.occupancy = state if health == "OK" and state in ("OCCUPIED", "VACANT") else "UNKNOWN"
         logging.info("%s #%d | reported=%s health=%s occupancy=%s",
