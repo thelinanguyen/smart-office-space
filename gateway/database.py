@@ -5,7 +5,26 @@ dashboard. Check boot IDs, sequence numbers and uptime against saved
 reports so duplicate or outdated messages cannot refresh occupancy.
 """
 
+from pathlib import Path
 import sqlite3
+
+
+DEFAULT_DB = Path(__file__).with_name("pod.db")
+QUICK_DEMO_DB = Path(__file__).with_name("quick-demo.db")
+
+
+def parse_calendar_args(parser):
+    """Keep the launcher, subscriber and dashboard on the same calendar."""
+    calendar = parser.add_mutually_exclusive_group()
+    calendar.add_argument("--db", type=Path, default=DEFAULT_DB)
+    calendar.add_argument("--quick-demo", action="store_true",
+                          help="Use the isolated filming calendar and short demo timers")
+    args = parser.parse_args()
+    if args.quick_demo:
+        args.db = QUICK_DEMO_DB
+    elif args.db.resolve() == QUICK_DEMO_DB.resolve():
+        parser.error("Use --quick-demo for the filming calendar.")
+    return args
 
 
 def open_database(path):

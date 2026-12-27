@@ -13,7 +13,14 @@
 /* Motion uses the 5th to 95th percentile spread, in millimetres. */
 #define SAMPLE_INTERVAL_MS 200
 #define SHORT_WINDOW_MS 10000
+#ifdef POD_QUICK_DEMO
+/* Keep the motion history shorter than the quiet period in both builds. */
+#define MEDIUM_WINDOW_MS 15000
+#define VACANCY_TIME_MS 20000
+#else
 #define MEDIUM_WINDOW_MS 180000
+#define VACANCY_TIME_MS 600000
+#endif
 #define SHORT_MOTION_MM 20
 #define MEDIUM_MOTION_MM 15
 #define MIN_ECHO_MM 20
@@ -22,7 +29,6 @@
 /* Allow more jitter on distant echoes, without storing a chair position. */
 #define JITTER_PERCENT 1
 #define STABLE_RANGE_MM 12
-#define VACANCY_TIME_MS 600000
 #define MAX_SAMPLE_GAP_MS 3500
 #define MIN_SHORT_SAMPLES (SHORT_WINDOW_MS / SAMPLE_INTERVAL_MS * 40 / 100)
 

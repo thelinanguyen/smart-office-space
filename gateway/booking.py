@@ -76,9 +76,11 @@ def list_bookings(db):
 
 
 MAX_GAP = timedelta(seconds=15)  # 10 s heartbeat plus scheduling margin
+MIN_ABSENCE = timedelta(minutes=11)
 
 
-def next_state(state, start, end, now, occupancy, grace_seconds, vacancy=None, absence=None):
+def next_state(state, start, end, now, occupancy, grace_seconds, vacancy=None, absence=None,
+               *, min_absence=MIN_ABSENCE):
     """Vacancy is the interval covered by consecutive trustworthy readings."""
     if state in ("CANCELLED", "COMPLETED", "RELEASED") or now < start:
         return state
@@ -87,7 +89,7 @@ def next_state(state, start, end, now, occupancy, grace_seconds, vacancy=None, a
     if state == "CHECKED_IN":
         if occupancy == "VACANT" and absence:
             first, last = absence
-            limit = max(timedelta(minutes=11), (end - start) / 3)
+            limit = max(min_absence, (end - start) / 3)
             if last <= now < last + MAX_GAP and last - max(first, start) >= limit:
                 return "RELEASED"
         return state
@@ -108,7 +110,8 @@ def next_state(state, start, end, now, occupancy, grace_seconds, vacancy=None, a
     return "WAITING_FOR_ARRIVAL"
 
 
-def advance(db, occupancy, grace_seconds=30, *, now=None, vacancy=None, absence=None):
+def advance(db, occupancy, grace_seconds=30, *, now=None, vacancy=None, absence=None,
+            min_absence=MIN_ABSENCE):
     """Record each transition once, even across repeated heartbeat messages."""
     if grace_seconds <= 0:
         raise ValueError("Grace period must be positive")
@@ -125,7 +128,8 @@ def advance(db, occupancy, grace_seconds=30, *, now=None, vacancy=None, absence=
         """, (timestamp,)).fetchall()
         for number, start, end, state in due:
             target = next_state(state, datetime.fromisoformat(start), datetime.fromisoformat(end),
-                                now, occupancy, grace_seconds, vacancy, absence)
+                                now, occupancy, grace_seconds, vacancy, absence,
+                                min_absence=min_absence)
             if target != state:
                 log_event(db, number, timestamp, target)
                 changes.append((number, state, target))

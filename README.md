@@ -21,8 +21,9 @@ evidence is uncertain.
 
 ![PIR and ultrasonic sensors feed the ESP32, which drives the LEDs and publishes MQTT reports over Wi-Fi. On Ubuntu, the Python gateway and Flask dashboard share a SQLite database.](docs/system-architecture.svg)
 
-The LEDs show physical occupancy. The dashboard also shows booking status,
+In automatic mode the LEDs show physical occupancy. The dashboard also shows booking status,
 so a pod can display a green LED while a reservation is still active.
+Use the [BOOT button or serial shell](firmware/README.md#manual-led-test) to test individual colors without changing the sensor reports.
 Steady yellow means the detector is uncertain. Blinking yellow signals a sensor fault.
 
 1. **Sense movement.** An ESP32 running C firmware on Zephyr RTOS combines

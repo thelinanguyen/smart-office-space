@@ -14,6 +14,8 @@ import socket
 import subprocess
 import time
 
+from database import parse_calendar_args
+
 ROOT = Path(__file__).resolve().parent
 PYTHON = ROOT / ".venv/bin/python"
 CONFIG = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "smart-pod-demo"
@@ -29,10 +31,9 @@ def listening(host, port):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, default=ROOT / "pod.db")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--grace-seconds", type=int, default=30)
-    args = parser.parse_args()
+    args = parse_calendar_args(parser)
     conf = CONFIG / "broker.conf"
     if not conf.exists():
         parser.error("First run mqtt-demo.sh with your laptop Wi-Fi IP to configure the broker.")
@@ -73,9 +74,9 @@ def main():
                 raise SystemExit("Broker startup timed out")
         else:
             print("Reusing existing broker", flush=True)
-        db = args.db.resolve()
-        launch(PYTHON, "mqtt_handler.py", "--grace-seconds", str(args.grace_seconds), "--db", db)
-        launch(PYTHON, "app.py", "--db", db, "--port", str(args.port))
+        calendar = ["--quick-demo"] if args.quick_demo else ["--db", args.db.resolve()]
+        launch(PYTHON, "mqtt_handler.py", "--grace-seconds", str(args.grace_seconds), *calendar)
+        launch(PYTHON, "app.py", *calendar, "--port", str(args.port))
         while True:
             for child in children:
                 if child.poll() is not None:

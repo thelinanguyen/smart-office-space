@@ -3,6 +3,9 @@
 <title>Pod 01 · Smart Pod</title><link rel="stylesheet" href="/static/style.css"></head>
 <body><header><nav><strong><i></i> Smart Pod</strong><span>Helsinki · Local calendar</span></nav></header>
 <main><div class="top"><h1>Pod 01</h1><span id="sync">Updates every 3 seconds</span></div>
+{% if quick_demo %}
+<p class="notice"><strong>Quick demo</strong> · 20 s of quiet for vacancy · 1 min minimum absence after check-in</p>
+{% endif %}
 {% for category,text in get_flashed_messages(with_categories=true) %}<p role="status" class="notice {{category}}">{{text}}</p>{% endfor %}
 <div class="layout"><div id="live">{% include 'live.html' %}</div>
 <aside><section><h2>New reservation</h2>
@@ -11,7 +14,7 @@
 <label>Meeting label<input name="title" placeholder="Meeting A" maxlength="80" required></label>
 <label>Date<input type="date" name="day" min="{{today}}" value="{{[day,today]|max}}" required></label>
 <div class="pair"><label>Start time<input name="clock" type="time" value="{{default}}" required></label>
-<label>Minutes<input type="number" name="minutes" min="1" max="1440" value="30" required></label></div>
+<label>Minutes<input type="number" name="minutes" min="1" max="1440" value="{{3 if quick_demo else 30}}" required></label></div>
 <button class="primary">Reserve Pod 01</button></form>
 <small>Use a meeting label without personal details. All times are in Helsinki.</small></section></aside>
 </div></main>

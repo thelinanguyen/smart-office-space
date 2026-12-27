@@ -17,10 +17,12 @@ import time
 
 import paho.mqtt.client as mqtt
 
-from booking import MAX_GAP, advance
-from database import open_database, record
+from booking import MAX_GAP, MIN_ABSENCE, advance
+from database import open_database, parse_calendar_args, record
 
-TOPICS = [f"pods/pod-01/{kind}" for kind in ("occupancy", "heartbeat", "diagnostics")]
+KINDS = ("occupancy", "heartbeat", "diagnostics")
+TOPICS = [f"pods/pod-01/{kind}" for kind in KINDS]
+DEMO_TOPICS = [f"pods/pod-01/demo/{kind}" for kind in KINDS]
 STATES = ("WAITING", "CHECKING", "OCCUPIED", "POSSIBLY_VACANT", "VACANT")
 STALE_SECONDS = 30
 
@@ -32,9 +34,9 @@ def unique_fields(pairs):
     return result
 
 
-def decode(topic, payload):
+def decode(topic, payload, topics=TOPICS):
     """Match send_sample() in firmware/src/communication/telemetry.c."""
-    if topic not in TOPICS or len(payload) > 384:
+    if topic not in topics or len(payload) > 384:
         raise ValueError("unexpected topic or payload size")
     sample = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_fields)
     if not isinstance(sample, dict) or sample.get("device_id") != "pod-01":
@@ -56,8 +58,10 @@ def decode(topic, payload):
 
 
 class Gateway:
-    def __init__(self, db, grace_seconds=30):
+    def __init__(self, db, grace_seconds=30, *, quick_demo=False):
         self.grace_seconds = grace_seconds
+        self.topics = DEMO_TOPICS if quick_demo else TOPICS
+        self.min_absence = timedelta(minutes=1) if quick_demo else MIN_ABSENCE
         self.db = db
         self.last_seen = None
         self.vacancy = self.absence = None
@@ -82,7 +86,8 @@ class Gateway:
         now = now or datetime.now(timezone.utc)
         self.check_timeout(time.monotonic())
         for number, old, new in advance(self.db, self.occupancy, self.grace_seconds,
-                                        now=now, vacancy=self.vacancy, absence=self.absence):
+                                        now=now, vacancy=self.vacancy, absence=self.absence,
+                                        min_absence=self.min_absence):
             if new == "CHECKED_IN":
                 # Discard any quiet time observed before this check-in.
                 self.absence = (now, now)
@@ -97,7 +102,7 @@ class Gateway:
             logging.warning("Ignored retained message")
             return
         try:
-            sample = decode(topic, payload)
+            sample = decode(topic, payload, self.topics)
         except ValueError as error:
             self.vacancy = self.absence = None
             logging.warning("Ignored %s | %s", topic, error)
@@ -120,7 +125,7 @@ class Gateway:
 
         state = sample["occupancy"]
         health = sample["sensor_health"]
-        heartbeat = topic == "pods/pod-01/heartbeat"
+        heartbeat = topic == self.topics[1]
         continuous = False
         if (self.last_seen is not None and self.boot == sample["boot_id"]
                 and sample["sequence"] == self.sequence + 1):
@@ -141,7 +146,7 @@ class Gateway:
 
         # After check-in, quiet time includes the detector's confirmation
         # period. Only forward transitions toward vacancy preserve the window.
-        transition = topic == "pods/pod-01/occupancy" and (self.previous_state, state) in (
+        transition = topic == self.topics[0] and (self.previous_state, state) in (
             ("OCCUPIED", "POSSIBLY_VACANT"), ("POSSIBLY_VACANT", "VACANT"),
             ("OCCUPIED", "VACANT"))
         if healthy and state in ("OCCUPIED", "POSSIBLY_VACANT", "VACANT"):
@@ -170,7 +175,7 @@ class Gateway:
 def on_connect(client, gateway, flags, reason, properties):
     if reason.is_failure:
         raise ConnectionError(f"MQTT connection refused: {reason}")
-    rc, _ = client.subscribe([(topic, 1) for topic in TOPICS])
+    rc, _ = client.subscribe([(topic, 1) for topic in gateway.topics])
     if rc != mqtt.MQTT_ERR_SUCCESS:
         raise ConnectionError(mqtt.error_string(rc))
 
@@ -213,10 +218,9 @@ def run(gateway, host, password):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, default=Path(__file__).with_name("pod.db"))
     parser.add_argument("--grace-seconds", type=int, default=30,
                         help="Arrival grace period (demo default 30, normal 300)")
-    args = parser.parse_args()
+    args = parse_calendar_args(parser)
     if args.grace_seconds <= 0:
         parser.error("--grace-seconds must be positive")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -238,7 +242,9 @@ def main():
     db = open_database(args.db)
     try:
         logging.info("Broker %s:1884 | database=%s | occupancy=UNKNOWN", listener[1], args.db)
-        run(Gateway(db, args.grace_seconds), listener[1], password)
+        if args.quick_demo:
+            logging.info("Quick demo | 20 s vacancy | demo MQTT topics only")
+        run(Gateway(db, args.grace_seconds, quick_demo=args.quick_demo), listener[1], password)
     except KeyboardInterrupt:
         logging.info("Gateway stopped")
     finally:

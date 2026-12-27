@@ -12,7 +12,13 @@
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/sys/printk.h>
 
-#include "occupancy.h"
+#include <zephyr/input/input.h>
+#ifdef CONFIG_SHELL
+#include <string.h>
+#include <zephyr/shell/shell.h>
+#endif
+
+#include "indicator.h"
 #ifdef CONFIG_MQTT_LIB
 #include "communication/telemetry.h"
 #else
@@ -28,7 +34,8 @@ static const struct device *ultrasonic =
 static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 static bool led_ready;
 
-enum indicator { GREEN, YELLOW, RED, DARK };
+static struct indicator_test led_test = { .mode = AUTOMATIC };
+static struct k_spinlock led_test_lock;
 
 static const struct gpio_dt_spec indicators[] = {
     [GREEN] = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), green_gpios),
@@ -68,19 +75,77 @@ static struct occupancy detector;
 static struct gpio_callback pir_callback;
 static K_SEM_DEFINE(pir_rise, 0, 1);
 
+#ifndef POD_LED_CHECK
+/* The input callback and shell only change the mode. The sensing thread
+ * remains the sole writer of the LED pins and owns the real detector. */
+static void on_boot_button(struct input_event *event, void *user_data)
+{
+    if (event->type != INPUT_EV_KEY || event->code != DT_PROP(DT_ALIAS(sw0), zephyr_code)) {
+        return;
+    }
+    k_spinlock_key_t key = k_spin_lock(&led_test_lock);
+    indicator_button(&led_test, event->value != 0, k_uptime_get());
+    k_spin_unlock(&led_test_lock, key);
+}
+
+INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_PARENT(DT_ALIAS(sw0))), on_boot_button, NULL);
+
+#ifdef CONFIG_SHELL
+static int cmd_podled(const struct shell *sh, size_t argc, char **argv)
+{
+    static const char *const names[] = {
+        [GREEN] = "green", [YELLOW] = "yellow", [RED] = "red", [AUTOMATIC] = "auto",
+    };
+    enum indicator request = AUTOMATIC;
+    if (argc == 2) {
+        size_t i;
+        for (i = 0; i < ARRAY_SIZE(names); i++) {
+            if (names[i] && !strcmp(argv[1], names[i])) {
+                break;
+            }
+        }
+        if (i == ARRAY_SIZE(names)) {
+            shell_error(sh, "Use podled [green|yellow|red|auto]");
+            return -EINVAL;
+        }
+        request = (enum indicator)i;
+    }
+
+    k_spinlock_key_t key = k_spin_lock(&led_test_lock);
+    int64_t now = k_uptime_get();
+    if (argc == 2) {
+        indicator_select(&led_test, request, now);
+    }
+    indicator_tick(&led_test, now);
+    enum indicator mode = led_test.mode;
+    int seconds = mode == AUTOMATIC ? 0 : (int)((led_test.until_ms - now + 999) / 1000);
+    k_spin_unlock(&led_test_lock, key);
+
+    if (mode == AUTOMATIC) {
+        shell_print(sh, "External LEDs follow the detector.");
+#ifdef POD_QUICK_DEMO
+    } else if (mode == GREEN) {
+        shell_print(sh, "Quick demo: green for setup only. Auto on confirmed vacancy "
+                    "or timeout (%d s left).", seconds);
+#endif
+    } else {
+        shell_print(sh, "LED test: %s (%d s left). Sensor failure cancels the test.",
+                    names[mode], seconds);
+    }
+    return 0;
+}
+SHELL_CMD_ARG_REGISTER(podled, NULL, "Test external LEDs: podled [green|yellow|red|auto]",
+                       cmd_podled, 1, 1);
+#endif
+#endif
+
 /* Render from uptime so blinking never delays acquisition. */
 static void update_led(int64_t now_ms)
 {
-    /* Green is reserved for a healthy, confirmed vacancy. */
-    if (detector.health == SENSOR_FAILED) {
-        show_indicator(now_ms % 600 < 300 ? YELLOW : DARK);
-    } else if (detector.state == OCCUPIED) {
-        show_indicator(RED);
-    } else if (detector.state == VACANT && detector.health == SENSOR_OK) {
-        show_indicator(GREEN);
-    } else {
-        show_indicator(YELLOW);
-    }
+    k_spinlock_key_t key = k_spin_lock(&led_test_lock);
+    enum indicator color = indicator_output(&led_test, detector.state, detector.health, now_ms);
+    k_spin_unlock(&led_test_lock, key);
+    show_indicator(color);
 
     if (!led_ready) {
         return;
@@ -165,6 +230,9 @@ int main(void)
     }
 
 #ifdef CONFIG_MQTT_LIB
+#ifdef POD_QUICK_DEMO
+    printk("Quick demo: 20 s vacancy. Run gateway/start.py --quick-demo.\n");
+#endif
 #ifdef POD_AUTO_WIFI
     printk("Automatic Wi-Fi enabled. Use wifi status to check association.\n");
 #else

@@ -7,18 +7,16 @@ The MQTT gateway handles timed decisions even when the browser is closed.
 
 import argparse
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 import secrets
 from zoneinfo import ZoneInfo
 
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
 
 from booking import cancel, create, utc_text
-from database import open_database
+from database import DEFAULT_DB, open_database, parse_calendar_args
 from mqtt_handler import STALE_SECONDS
 
 LOCAL = ZoneInfo("Europe/Helsinki")
-DEFAULT_DB = Path(__file__).with_name("pod.db")
 
 
 def local_start(day, clock):
@@ -78,7 +76,7 @@ def snapshot(db, day, now):
                 events=events, now=utc_text(now), today=now.astimezone(LOCAL).date())
 
 
-def create_app(path=DEFAULT_DB):
+def create_app(path=DEFAULT_DB, *, quick_demo=False):
     import sqlite3
     app = Flask(__name__)
     app.config.update(SECRET_KEY=secrets.token_hex(32), TRUSTED_HOSTS=["127.0.0.1", "localhost"],
@@ -109,9 +107,11 @@ def create_app(path=DEFAULT_DB):
         except (ValueError, OverflowError):
             abort(400)
         session.setdefault("token", secrets.token_hex(24))
-        default = (now + timedelta(minutes=10)).strftime("%H:%M") if day == now.date() else "09:00"
+        lead = timedelta(minutes=2 if quick_demo else 10)
+        default = (now + lead).strftime("%H:%M") if day == now.date() else "09:00"
         response = app.make_response(render_template(
-            "live.html" if request.path == "/live" else "index.html", default=default, **data))
+            "live.html" if request.path == "/live" else "index.html",
+            default=default, quick_demo=quick_demo, **data))
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -145,7 +145,6 @@ def create_app(path=DEFAULT_DB):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, default=DEFAULT_DB)
     parser.add_argument("--port", type=int, default=5000)
-    args = parser.parse_args()
-    create_app(args.db).run(host="127.0.0.1", port=args.port)
+    args = parse_calendar_args(parser)
+    create_app(args.db, quick_demo=args.quick_demo).run(host="127.0.0.1", port=args.port)

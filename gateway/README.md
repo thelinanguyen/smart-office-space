@@ -53,6 +53,11 @@ transitions. Press Ctrl+C before starting the full demo on the same port.
 
 ## Run the live demo
 
+For filming with the special Quick demo firmware, follow the
+[short recording guide](../docs/demo.md). The launcher flag
+`--quick-demo` selects a separate calendar and a separate set of MQTT
+topics. The steps below describe regular operation.
+
 ### First-time setup
 
 1. Follow the [hardware guide](../docs/hardware-setup.md) to prepare the

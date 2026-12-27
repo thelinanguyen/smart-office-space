@@ -46,6 +46,15 @@ The LEDs show the detector state. They do not indicate whether the calendar
 slot is reserved. The dashboard can show Offline while these LEDs continue
 to work because the ESP32 processes readings locally.
 
+## Test a color while seated
+
+Once the startup sequence finishes, tap **BOOT** to cycle through green,
+yellow, red and automatic mode. Hold BOOT for one second to cancel.
+A selected color lasts up to five minutes. Sensor failure cancels it.
+Use the [manual LED commands](../firmware/README.md#manual-led-test)
+for direct selection or to check the remaining time. Manual colors give
+no information about actual vacancy or reservation status.
+
 ## First-time setup
 
 The lab build used Zephyr v4.5.0, Zephyr SDK 1.0.1 with the ESP32 Xtensa

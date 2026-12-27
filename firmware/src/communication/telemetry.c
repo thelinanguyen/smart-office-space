@@ -22,7 +22,12 @@
 #include "pod_wifi.h"
 #endif
 
+#ifdef POD_QUICK_DEMO
+/* Shortened vacancy timing must never supply the ordinary booking service. */
+#define PREFIX "pods/pod-01/demo/"
+#else
 #define PREFIX "pods/pod-01/"
+#endif
 static atomic_t requested = ATOMIC_INIT(EVENTS);
 static atomic_t online;
 

@@ -9,11 +9,12 @@ booking decisions.
 
 ## Where to start reading
 
-Follow a reading from the sensors to the broker in the first five rows.
+Follow a reading from the sensors to the broker in the table below.
 
 | File | Role |
 | --- | --- |
 | [src/main.c](src/main.c) | Initializes the hardware, captures PIR pulses, reads distance and updates the LEDs. |
+| [src/indicator.h](src/indicator.h) | Selects the external LED from the detector state or a temporary manual test. |
 | [src/occupancy.c](src/occupancy.c) and [occupancy.h](src/occupancy.h) | Filter readings, track movement and decide when sustained quiet confirms vacancy. The header defines thresholds and states. |
 | [src/communication/telemetry.c](src/communication/telemetry.c) and [telemetry.h](src/communication/telemetry.h) | Share the latest sensor snapshot with the publisher thread and format it as JSON. |
 | [src/communication/schedule.h](src/communication/schedule.h) | Selects which state changes, diagnostics, heartbeats or raw readings to send. |
@@ -28,13 +29,14 @@ Follow a reading from the sensors to the broker in the first five rows.
 | [mqtt.cmake](mqtt.cmake), [broker.h.in](broker.h.in) and [wifi.h.in](wifi.h.in) | Generate private configuration headers from local settings at build time. |
 | [install-wifi.sh](install-wifi.sh) and [setup_wifi.py](setup_wifi.py) | Save a Wi-Fi profile, build the connected firmware and prompt before flashing. |
 | [mqtt_test/](mqtt_test/README.md) | Contains a separate one-message connectivity test. The main connected build also uses this folder’s [network settings](mqtt_test/prj.conf). |
-| [tests/](tests/) | Contains C tests for the occupancy detector and message scheduler that run on a laptop. |
+| [tests/](tests/) | Contains C tests for the occupancy detector, indicator and message scheduler that run on a laptop. |
 
 ## Choose a build
 
 | Goal | Build directory | What to expect |
 | --- | --- | --- |
 | [Run the complete prototype](#connected-build) | `build_pod_auto_wifi` or `build_pod_mqtt` | Live sensors, LEDs, MQTT and a serial shell |
+| [Film short bookings](../docs/demo.md) | `build_pod_quick_demo` | Live sensors with 20-second vacancy timing and separate demo MQTT topics |
 | [Inspect sensor readings](#offline-build) | `build_detection` | Live sensors, LEDs and CSV output over USB |
 | [Check the green LED](#quick-vacancy-led-check) | `build_led_check` | Simulated readings and a visible LED sequence |
 | [Test only the broker connection](mqtt_test/README.md) | `build_mqtt_test` | One diagnostic message per boot, with retries on error |
@@ -153,6 +155,44 @@ After warm-up, open the serial port at 115200 baud to inspect CSV readings.
 This build does not publish to the dashboard. Flash the connected build
 again before running a live booking demo.
 
+## Manual LED test
+
+After the startup color sequence, tap **BOOT** on the DOIT ESP32 DevKit V1.
+Zephyr debounces this built-in button on GPIO0. No extra wiring is needed.
+Use it while the board is running. Leave it released during reset and power-up.
+
+| Action | External LED |
+| --- | --- |
+| First tap from automatic mode | Green |
+| Second tap | Yellow |
+| Third tap | Red |
+| Fourth tap, or hold BOOT for at least one second | Resume automatic indication |
+
+In a regular build, each color selection starts a five-minute timer. The current detector
+state takes over again when it expires. Sensor failure cancels the test
+and blinks yellow. The button works in the live connected and CSV builds.
+The separate offline vacancy replay below ignores the button.
+
+With connected firmware you can also use the Zephyr shell at 115200 baud.
+Enter one command at a time at the `uart:~$` prompt.
+
+| Command | Action |
+| --- | --- |
+| `podled green`, `podled yellow`, `podled red` | Select a test color for five minutes |
+| `podled` | Show the selected mode and remaining test time |
+| `podled auto` | Resume automatic indication |
+
+The manual test changes only the external lights. The blue LED, physical
+sensing, MQTT and calendar continue normally. For example, select green
+while seated. The dashboard can still show Occupied and the gateway can
+still check you in. Return to automatic mode to demonstrate live sensing.
+The five minutes start at selection, independently of any booking.
+
+For a filmed walk-in, use the [Quick demo build](../docs/demo.md).
+It releases the green override automatically once the detector has confirmed
+vacancy and at least 20 seconds have elapsed since selection. It times out
+after 60 seconds even if the area remains occupied.
+
 ## Quick vacancy LED check
 
 Close Minicom. From the Zephyr workspace with the virtual environment active,
@@ -205,7 +245,7 @@ test shares one MQTT connection and cannot measure isolated network costs.
 
 ## Run tests without an ESP32
 
-From the `firmware/` directory, compile and run both suites with a C11 compiler.
+From the `firmware/` directory, compile and run the host checks with a C11 compiler.
 
 ```sh
 cc -std=c11 -Wall -Wextra -Werror -Isrc src/occupancy.c tests/test_occupancy.c -o /tmp/pod-test
@@ -213,4 +253,10 @@ cc -std=c11 -Wall -Wextra -Werror -Isrc src/occupancy.c tests/test_occupancy.c -
 
 cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_schedule.c -o /tmp/pod-schedule
 /tmp/pod-schedule
+
+cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_indicator.c -o /tmp/pod-indicator
+/tmp/pod-indicator
+
+cc -std=c11 -Wall -Wextra -Werror -Isrc -DPOD_QUICK_DEMO=1 src/occupancy.c tests/test_quick_demo.c -o /tmp/pod-quick-test
+/tmp/pod-quick-test
 ```
