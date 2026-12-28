@@ -1,88 +1,58 @@
-# Smart Pod firmware
+# Smart Space Booking firmware
 
 The DOIT ESP32 DevKit V1 runs C firmware on Zephyr RTOS. It combines PIR
-motion and ultrasonic distance readings to estimate occupancy and drive
-three status LEDs. In the connected build, a separate thread publishes
-reports over MQTT so sensing can continue while the network is unavailable.
-The [Ubuntu gateway](../gateway/README.md) uses those reports to make
-booking decisions.
-
-## Where to start reading
-
-Follow a reading from the sensors to the broker in the table below.
-
-| File | Role |
-| --- | --- |
-| [src/main.c](src/main.c) | Initializes the hardware, captures PIR pulses, reads distance and updates the LEDs. |
-| [src/indicator.h](src/indicator.h) | Selects the external LED from the detector state or a temporary manual test. |
-| [src/occupancy.c](src/occupancy.c) and [occupancy.h](src/occupancy.h) | Filter readings, track movement and decide when sustained quiet confirms vacancy. The header defines thresholds and states. |
-| [src/communication/telemetry.c](src/communication/telemetry.c) and [telemetry.h](src/communication/telemetry.h) | Share the latest sensor snapshot with the publisher thread and format it as JSON. |
-| [src/communication/schedule.h](src/communication/schedule.h) | Selects which state changes, diagnostics, heartbeats or raw readings to send. |
-| [src/communication/transport.c](src/communication/transport.c) and [transport.h](src/communication/transport.h) | Connect to the MQTT broker, publish messages and wait for acknowledgements. |
-
-### Configuration and tests
-
-| File or folder | Purpose |
-| --- | --- |
-| [app.overlay](app.overlay) | Maps the sensors and LEDs to ESP32 pins in Zephyr’s devicetree. |
-| [prj.conf](prj.conf) and [CMakeLists.txt](CMakeLists.txt) | Enable the base Zephyr features and select the source files for each build. |
-| [mqtt.cmake](mqtt.cmake), [broker.h.in](broker.h.in) and [wifi.h.in](wifi.h.in) | Generate private configuration headers from local settings at build time. |
-| [install-wifi.sh](install-wifi.sh) and [setup_wifi.py](setup_wifi.py) | Save a Wi-Fi profile, build the connected firmware and prompt before flashing. |
-| [mqtt_test/](mqtt_test/README.md) | Contains a separate one-message connectivity test. The main connected build also uses this folder’s [network settings](mqtt_test/prj.conf). |
-| [tests/](tests/) | Contains C tests for the occupancy detector, indicator and message scheduler that run on a laptop. |
+motion and ultrasonic distance readings to estimate occupancy and drive three
+LEDs. A separate thread sends reports over MQTT, so sensing continues if
+Wi-Fi drops. The [Python gateway](../gateway/README.md) makes booking decisions.
 
 ## Choose a build
 
-| Goal | Build directory | What to expect |
-| --- | --- | --- |
-| [Run the complete prototype](#connected-build) | `build_pod_auto_wifi` or `build_pod_mqtt` | Live sensors, LEDs, MQTT and a serial shell |
-| [Film short bookings](../docs/demo.md) | `build_pod_quick_demo` | Adjustable timers, 20-second initial vacancy timing and separate demo MQTT topics |
-| [Inspect sensor readings](#offline-build) | `build_detection` | Live sensors, LEDs and CSV output over USB |
-| [Check the green LED](#quick-vacancy-led-check) | `build_led_check` | Simulated readings and a visible LED sequence |
-| [Test only the broker connection](mqtt_test/README.md) | `build_mqtt_test` | One diagnostic message per boot, with retries on error |
+| Goal | Build directory |
+| --- | --- |
+| [Run the regular dashboard](#connected-build) | `build_pod_auto_wifi` or `build_pod_mqtt` |
+| [Adjust timers for a demo](#developer-mode) | `build_pod_quick_demo` |
+| [Inspect live sensor readings over USB](#offline-build) | `build_detection` |
+| [Check the LEDs with simulated readings](#quick-vacancy-led-check) | `build_led_check` |
+| [Send one MQTT test message](mqtt_test/README.md) | `build_mqtt_test` |
 
-First, follow the [hardware and workspace guide](../docs/hardware-setup.md).
+Start with the [wiring and workspace guide](../docs/hardware-setup.md).
 The commands assume `smart-pod-booking/` and `zephyrproject/` are sibling
-directories. Close Minicom before flashing. Each flash replaces the program
-on the board, so keep the build directories separate.
+directories. **Close Minicom before flashing.** Each flash replaces the
+program on the board. Keep the build directories separate so you can switch back.
 
 ## Connected build
 
-From the repository root, start the broker unless it is already running.
-Replace `192.168.0.108` throughout this guide with the laptop’s Wi-Fi IPv4
-address. Leave the broker terminal open.
+### 1. Start the broker
+
+From the repository root, run the following command unless the broker is
+already running. Replace `192.168.0.108` throughout with the laptop's Wi-Fi
+IPv4 address. Leave this terminal open.
 
 ```bash
 bash gateway/mqtt-demo.sh 192.168.0.108
 ```
 
-Choose **one** of the following setup methods. Both embed the broker address
-and device key in the firmware. If either changes, update the broker settings,
-rebuild and flash again. Keep the profile, generated headers and build products
-private. Use a trusted lab network because MQTT traffic is unencrypted.
+Use a trusted lab network. MQTT is unencrypted. The build embeds the broker
+address and device key. If either changes, rebuild and flash again. Keep
+credentials, generated headers and firmware images private.
 
-### Optional automatic Wi-Fi association
+### 2. Build and flash
 
-For the usual demo setup, connect only the target board. In a second terminal
+For automatic Wi-Fi, connect only the target board. In a second terminal
 at the repository root, run the installer.
 
 ```bash
 bash firmware/install-wifi.sh
 ```
 
-Enter the 2.4 GHz WPA2-Personal network name and passphrase at the prompts.
-The installer saves `wifi.json` beside `broker.conf` in the local
-`smart-pod-demo` configuration directory. Its hexadecimal encoding is
-reversible. The installer then builds into `build_pod_auto_wifi` and asks
-before flashing.
+Enter the 2.4 GHz WPA2-Personal credentials when prompted. The installer
+saves a reversible profile in `wifi.json` beside `broker.conf`, builds
+`build_pod_auto_wifi` and asks before flashing. The ESP32 rejoins Wi-Fi on boot.
 
-After reset, the firmware automatically attempts to join Wi-Fi. It waits
-at least 15 seconds between attempts and lets an existing connection or
-address request finish. A manual disconnect also triggers another attempt.
+<details>
+<summary>Alternative · Build the connected firmware with west</summary>
 
-### Build with west
-
-For direct control over the build, start in the Zephyr workspace.
+Start in the Zephyr workspace. This build also uses `wifi.json` if present.
 
 ```bash
 source .venv/bin/activate
@@ -92,180 +62,177 @@ west build -b doit_esp32_devkit_v1/esp32/procpu -d build_pod_mqtt \
 west flash -d build_pod_mqtt
 ```
 
-This build also enables automatic connection if `wifi.json` exists. To use
-manual connection only, move the profile out of the configuration directory
-and rebuild with `west build -p always` using the arguments above.
-
-### Verify the connection
-
-Open Minicom at 115200 baud on the USB port reported during flashing.
-If the build has no saved profile, enter the following command at the
-Zephyr prompt after each reset. Keep serial logging off because the
-passphrase can appear on screen.
+Without a saved profile, open Minicom at 115200 baud on the USB port
+reported by west. Enter this at the Zephyr prompt after each reset.
+Keep serial capture off because the password can appear on screen.
 
 ```text
 wifi connect --ssid "NETWORK" --key-mgmt 1 --passphrase "PASSWORD"
 ```
 
-Check `wifi status` for association, `net iface` for an IPv4 address and
-`telemetry` for `MQTT online, mode event`. In a laptop terminal, verify
-that fresh reports arrive.
+</details>
+
+### 3. Verify the connection
+
+With the [gateway environment](../gateway/README.md#set-up-the-python-environment)
+ready, run this from the repository root.
+
+```bash
+python3 gateway/start.py
+```
+
+Open [Pod 01](http://127.0.0.1:5000/). Expect about 60 seconds of PIR warm-up,
+then check for fresh reports and sensor health **OK**.
+
+If reports are missing, use the Zephyr shell at 115200 baud.
+
+| Command | Expected result |
+| --- | --- |
+| `wifi status` | `COMPLETED` on your network |
+| `net iface` | An IPv4 address on the Wi-Fi interface |
+| `telemetry` | `MQTT online, mode event` |
+
+To inspect messages directly, run this on the laptop.
 
 ```bash
 XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/smart-pod-demo" \
   mosquitto_sub -h 192.168.0.108 -p 1884 -t 'pods/pod-01/#' -v
 ```
 
-## Messages
+## Developer mode
 
-All topics below use the prefix `pods/pod-01/`. Messages are JSON,
-QoS 1, non-retained. Each carries device_id, boot_id, sequence, occupancy,
-sensor_health, uptime_ms (time of observation) and quiet_ms.
+Use the [developer setup](../README.md#optional-developer-mode) to flash
+`build_pod_quick_demo` and start `python3 gateway/start.py --developer`.
+This pairs the board with a separate test calendar and MQTT topics.
 
-| Topic | When sent |
-| --- | --- |
-| occupancy | Initial snapshot on each connection and observed state changes |
-| heartbeat | Every 10 seconds during a connection |
-| diagnostics | Transitions into or out of FAILED |
+Choose a preset or edit the timers in **Developer**, save, then wait for
+**ESP32 confirmed**. Check sensor health in **User** before booking.
 
-The MQTT worker retries broker connections while Wi-Fi has an IPv4
-address. It reads a single latest snapshot. Intermediate changes during
-an outage or delayed acknowledgement can be skipped. If sensor updates
-stop for more than 3.5 seconds, the worker reports WAITING with FAILED
-health and preserves the last observation timestamp.
+| ESP32 setting | Normal | Quick demo |
+| --- | --- | --- |
+| Quiet time to confirm vacancy | 10 min | 20 s |
+| Manual green ends | After 5 min | On new confirmed vacancy or after 60 s |
 
-During the first 60 seconds, the PIR warms up and the detector reports
-`WAITING`. It then enters `CHECKING`. Movement can establish `OCCUPIED`.
-During a quiet period, `POSSIBLY_VACANT` means verification is still in
-progress. The detector requires ten minutes of quiet to confirm `VACANT`.
-The [gateway](../gateway/mqtt_handler.py) separately checks whether healthy
-vacancy reports cover the booking’s arrival grace period.
-
-## Offline build
-
-From the Zephyr workspace, build without the networking configuration.
-
-```bash
-source .venv/bin/activate
-west build -b doit_esp32_devkit_v1/esp32/procpu -d build_detection ../smart-pod-booking/firmware
-west flash -d build_detection
-```
-
-After warm-up, open the serial port at 115200 baud to inspect CSV readings.
-This build does not publish to the dashboard. Flash the connected build
-again before running a live booking demo.
+The board starts with Quick demo settings. The gateway restores saved values
+over MQTT after reconnecting. Changing the vacancy duration clears the
+detector's history. The gateway handles [no-show grace and minimum absence](../README.md#how-long-does-the-system-wait)
+separately.
 
 ## Manual LED test
 
-After the startup color sequence, tap **BOOT** on the DOIT ESP32 DevKit V1.
-Zephyr debounces this built-in button on GPIO0. No extra wiring is needed.
-Use it while the board is running. Leave it released during reset and power-up.
+In automatic mode, green means confirmed vacancy, red means occupied,
+steady yellow means uncertain and blinking yellow signals a sensor fault.
 
-| Action | External LED |
-| --- | --- |
-| First tap from automatic mode | Green |
-| Second tap | Yellow |
-| Third tap | Red |
-| Fourth tap, or hold BOOT for at least one second | Resume automatic indication |
+After startup, tap **BOOT** to cycle through **green → yellow → red → automatic**.
+Hold for one second to resume automatic control. Leave BOOT released during
+reset. This works with live sensors in both connected and offline builds.
 
-In a regular build, each color selection starts a five-minute timer. The current detector
-state takes over again when it expires. Sensor failure cancels the test
-and blinks yellow. The button works in the live connected and CSV builds.
-The separate offline vacancy replay below ignores the button.
-
-With connected firmware you can also use the Zephyr shell at 115200 baud.
-Enter one command at a time at the `uart:~$` prompt.
+Connected builds also accept these commands at the Zephyr prompt.
 
 | Command | Action |
 | --- | --- |
-| `podled green`, `podled yellow`, `podled red` | Select a test color for five minutes |
-| `podled` | Show the selected mode and remaining test time |
-| `podled auto` | Resume automatic indication |
+| `podled green`, `podled yellow`, `podled red` | Select a color |
+| `podled` | Show the current mode and time remaining |
+| `podled auto` | Resume automatic control |
 
-The manual test changes only the external lights. The blue LED, physical
-sensing, MQTT and calendar continue normally. For example, select green
-while seated. The dashboard can still show Occupied and the gateway can
-still check you in. Return to automatic mode to demonstrate live sensing.
-The five minutes start at selection, independently of any booking.
+A manual color lasts up to five minutes by default. Developer mode can
+change the green timeout. A sensor failure cancels the override.
+**Manual green only changes the light.** If you stay seated, the gateway
+can still check you in.
 
-For a filmed walk-in, use the [Quick demo build](../docs/demo.md).
-By default a new vacancy confirmation ends the green override. If the
-detector was already reporting vacancy at selection, it waits another
-20 seconds to accept that reading. The override times out after 60 seconds
-even if the area remains occupied.
+## Offline build
 
-Only this build accepts timer changes from the **Developer** tab. The MQTT
-thread validates the [five-byte command](src/demo_timers.h) and puts the
-latest request in a Zephyr message queue. The sensor loop applies it between
-readings, then includes the effective values in its next report. Changing
-vacancy resets the detector and scales the short and medium motion windows
-to half and three quarters of that period, capped at 10 and 180 seconds.
-The board keeps the values in RAM. The gateway restores them on reconnect.
+From the Zephyr workspace, build the live sensor firmware without MQTT.
+
+```bash
+source .venv/bin/activate
+west build -b doit_esp32_devkit_v1/esp32/procpu -d build_detection \
+  ../smart-pod-booking/firmware
+west flash -d build_detection
+```
+
+After warm-up, open the serial port at 115200 baud for CSV readings.
+Watch `quiet_ms` increase while the PIR stays low and distance stays stable.
 
 ## Quick vacancy LED check
 
-Close Minicom. From the Zephyr workspace with the virtual environment active,
-use a separate offline build. Have your normal firmware available to restore.
+From the Zephyr workspace, flash the simulated test.
 
-```sh
-west build -b doit_esp32_devkit_v1/esp32/procpu -d build_led_check ../smart-pod-booking/firmware -- -DPOD_LED_CHECK=ON
+```bash
+source .venv/bin/activate
+west build -b doit_esp32_devkit_v1/esp32/procpu -d build_led_check \
+  ../smart-pod-booking/firmware -- -DPOD_LED_CHECK=ON
 west flash -d build_led_check
 ```
 
-The startup sequence flashes green, yellow and red. After a one-second dark
-gap, expect red for two seconds, yellow for two seconds, then steady green.
-The test feeds simulated motion and quiet readings through the detector,
-advancing its clock in 200 ms steps. The final green checks the normal
-`VACANT` and `OK` path at 600,000 ms of quiet. Live sensing and MQTT are
-inactive. Reset repeats the test.
+After the startup colors, expect **dark for 1 s → red for 2 s → yellow for
+2 s → steady green**. The test advances the detector's clock through ten
+minutes of simulated quiet. Live readings, BOOT color control and MQTT are
+inactive. Reset to repeat.
 
-Restore the previous connected image with `west flash --no-rebuild -d build_pod_auto_wifi`
-if that is your usual build directory.
+To restore the dashboard after either offline test, flash the connected
+image you used earlier, for example `west flash -d build_pod_auto_wifi`.
+
+## Messages
+
+The default event mode publishes non-retained JSON at QoS 1 under
+`pods/pod-01/` or, in developer mode, `pods/pod-01/demo/`.
+
+| Topic suffix | When sent |
+| --- | --- |
+| `occupancy` | On connection, state changes and applied device timer changes |
+| `heartbeat` | Every 10 seconds |
+| `diagnostics` | When sensor health enters or leaves `FAILED` |
+
+Reports include the device and boot IDs, sequence number, occupancy,
+sensor health, uptime and quiet time. The publisher keeps only the latest
+snapshot. A reconnect can skip intermediate changes. If sensing stalls for
+over 3.5 seconds, the publisher reports `WAITING` and `FAILED` with the last
+observation timestamp.
 
 ## Compare telemetry strategies
 
-After MQTT connects and the 60-second PIR warm-up ends, enter
-`telemetry compare` at the Minicom prompt. Run this with no active booking. Raw
-messages share the sequence counter with event messages, so the gateway
-can see gaps during the comparison. Both strategies use the same stream for
-60 seconds. The command reports totals in Minicom, then switches back
-to event mode automatically. Losing the broker cancels the comparison.
+After warm-up and MQTT connection, run these commands in the Zephyr shell
+**between bookings**. Raw messages share the sequence counter with event
+reports, so the gateway can see gaps.
 
-| Shell command | Behavior |
+| Command | Behavior |
 | --- | --- |
-| `telemetry` | Show the connection and selected mode |
-| `telemetry event` | Default on reset. Publish snapshots, transitions, fault changes and heartbeats |
-| `telemetry periodic` | Publish only the latest snapshot on `pods/pod-01/raw` every 200 ms |
-| `telemetry compare` | Run both strategies together for one minute |
+| `telemetry event` | Restore normal event reporting |
+| `telemetry periodic` | Schedule a raw reading every 200 ms |
+| `telemetry compare` | Run both for 60 seconds, print totals and return to event mode |
 
-Raw JSON adds pir, pir_rise, distance_mm and ultrasonic_error. The sensor
-can take longer than 200 ms between samples, so two raw messages can share
-an observation timestamp. Each publish waits for a QoS 1 acknowledgement.
-Late acknowledgements can cause missed slots. The count includes each
-acknowledged publish once. In an uninterrupted stable minute, expect up
-to 300 raw messages and six event messages (an initial snapshot plus five
-heartbeats before the minute ends).
-
-Compute the percentage reduction separately for counts and payload sizes
-using `100 * (1 - event / periodic)`. JSON bytes exclude topic names,
-MQTT headers, retransmissions and network overhead. Run each mode alone
-with packet capture for independent bandwidth measurements. The combined
-test shares one MQTT connection and cannot measure isolated network costs.
+The comparison counts broker acknowledgements and JSON payload bytes.
+Slow acknowledgements can cause missed slots. A disconnect cancels the
+comparison. See the [benchmark and measurement limits](../docs/test-report.md#communication-benchmark).
 
 ## Run tests without an ESP32
 
-From the `firmware/` directory, compile and run the host checks with a C11 compiler.
+From `firmware/`, compile and run all four suites with a C11 compiler.
 
-```sh
-cc -std=c11 -Wall -Wextra -Werror -Isrc src/occupancy.c tests/test_occupancy.c -o /tmp/pod-test
-/tmp/pod-test
+```bash
+out=$(mktemp -d)
+cc -std=c11 -Wall -Wextra -Werror -Isrc src/occupancy.c tests/test_occupancy.c -o "$out/occupancy"
+"$out/occupancy"
 
-cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_schedule.c -o /tmp/pod-schedule
-/tmp/pod-schedule
+cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_schedule.c -o "$out/schedule"
+"$out/schedule"
 
-cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_indicator.c -o /tmp/pod-indicator
-/tmp/pod-indicator
+cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_indicator.c -o "$out/indicator"
+"$out/indicator"
 
-cc -std=c11 -Wall -Wextra -Werror -Isrc -DPOD_QUICK_DEMO=1 src/occupancy.c tests/test_quick_demo.c -o /tmp/pod-quick-test
-/tmp/pod-quick-test
+cc -std=c11 -Wall -Wextra -Werror -Isrc -DPOD_QUICK_DEMO=1 \
+  src/occupancy.c tests/test_quick_demo.c -o "$out/demo"
+"$out/demo"
 ```
+
+## Code map
+
+| Start here | What to look for |
+| --- | --- |
+| [app.overlay](app.overlay) and [main.c](src/main.c) | Pin assignments, PIR interrupts, sensor loop and LED updates |
+| [occupancy.c](src/occupancy.c) and [occupancy.h](src/occupancy.h) | Filtering, motion thresholds and vacancy confirmation |
+| [indicator.h](src/indicator.h) | Automatic colors, BOOT handling and manual overrides |
+| [telemetry.c](src/communication/telemetry.c) and [schedule.h](src/communication/schedule.h) | Sensor snapshots, JSON and publishing intervals |
+| [transport.c](src/communication/transport.c) and [demo_timers.h](src/demo_timers.h) | MQTT connection, acknowledgements and developer timer commands |
+| [CMakeLists.txt](CMakeLists.txt) and [mqtt.cmake](mqtt.cmake) | Build options and private configuration headers |

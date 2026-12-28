@@ -1,166 +1,144 @@
-# Smart Pod gateway
+# Smart Space Booking gateway
 
-The gateway runs on an Ubuntu laptop. It receives occupancy reports from
-the ESP32 over MQTT and uses them to check in reservations, release unused
-time or protect a booking when the evidence is uncertain. A local Flask
-dashboard displays the sensor status and calendar side by side.
+The gateway runs on an Ubuntu laptop. It receives ESP32 occupancy reports
+over MQTT, checks whether the readings are reliable and updates reservations
+in SQLite. The Flask dashboard shows **physical occupancy** and **booking
+status** side by side. Closing the browser leaves the gateway running.
 
-The gateway and dashboard share a SQLite database. Closing the browser
-leaves the gateway running, so it can still make booking decisions.
+## Choose a mode
 
-[Try the calendar without hardware](#try-the-calendar-without-hardware) · [Run the live demo](#run-the-live-demo) · [View the architecture](../docs/architecture.md)
-
-## Where to start reading
-
-| File or folder | Purpose |
-| --- | --- |
-| [start.py](start.py) | Starts the broker if needed, then launches the MQTT subscriber and dashboard. |
-| [timers.py](timers.py) | Validates test timings and compares saved settings with ESP32 reports. |
-| [mqtt-demo.sh](mqtt-demo.sh) | Configures a local Mosquitto broker, creates credentials and tests message delivery. |
-| [mqtt_handler.py](mqtt_handler.py) | Validates incoming reports, checks for silence and tracks continuous vacancy. |
-| [booking.py](booking.py) | Defines reservation rules and provides a command-line calendar. |
-| [database.py](database.py) | Creates SQLite tables, rejects duplicate reports and exposes the latest booking state. |
-| [app.py](app.py) | Handles dashboard requests, booking forms and Helsinki time conversions. |
-| [templates/](templates/) and [static/](static/) | Contain the dashboard layout, live status panel and stylesheet. |
-| [requirements.txt](requirements.txt) | Lists the Python dependencies for MQTT and Flask. |
-| [tests/](tests/) | Contains automated booking, telemetry and dashboard checks, plus local integration tests. |
+| Goal | ESP32 firmware | Calendar |
+| --- | --- | --- |
+| [Try the calendar](#try-the-calendar-without-hardware) | None | `practice.db` |
+| [Run the live demo](#run-the-live-demo) | `build_pod_auto_wifi` or `build_pod_mqtt` | `pod.db` |
+| [Adjust timers for testing](#developer-mode) | `build_pod_quick_demo` | `quick-demo.db` |
 
 ## Set up the Python environment
 
-Run all commands in this guide from the **gateway directory**. From the
-repository root, enter it with `cd gateway`. The gateway uses its own Python
-environment, separate from the Zephyr environment.
+From the repository root, enter `gateway/` and create a Python environment
+separate from Zephyr's. The lab setup uses Python 3.12.
 
 ```bash
+cd gateway
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt pytest
 ```
 
-## Try the calendar without hardware
+Run the remaining commands from **`gateway/`**. Open [Pod 01](http://127.0.0.1:5000/)
+after starting your chosen mode. Press Ctrl+C before switching modes.
 
-Start the dashboard with a separate practice database.
+## Try the calendar without hardware
 
 ```bash
 .venv/bin/python app.py --db practice.db
 ```
 
-Open [Pod 01](http://127.0.0.1:5000/). Create a future meeting with a
-generic label, try an overlapping time, then cancel the original booking.
-The dashboard rejects overlaps and allows adjacent bookings. For example,
-a meeting ending at 10:30 leaves 10:30 available for the next one.
-
-This standalone dashboard has no live reports or automatic booking
-transitions. Press Ctrl+C before starting the full demo on the same port.
+Create a future reservation, try an overlapping time, then cancel the
+original. Adjacent bookings are allowed. This runs the dashboard alone,
+so there are no live readings or automatic booking decisions.
 
 ## Run the live demo
 
-For filming with the special Quick demo firmware, follow the
-[short recording guide](../docs/demo.md). Run `python3 start.py --developer`
-or its alias `--quick-demo` for the **User** and **Developer** tabs on the
-isolated test calendar. The regular launcher has no timer controls.
-
-The gateway reads the saved grace and minimum absence each time it evaluates
-bookings. An explicit `--grace-seconds` also updates the saved test grace.
-It sends vacancy and green settings on `control/pod-01/demo/timers` as a
-non-retained QoS 0 message. Two big-endian unsigned 16-bit integers give
-the durations in seconds. A final byte enables return on vacancy (1) or
-timeout only (0). The gateway retries every five seconds until the ESP32
-echoes those three values in the `timers` array of a fresh report.
-Mismatched reports cannot authorize check-in or release. Older demo firmware
-without this field can still run its original Quick demo timings, but cannot
-confirm or apply edits to device settings.
-
 ### First-time setup
 
-1. Follow the [hardware guide](../docs/hardware-setup.md) to prepare the
-   board and Ubuntu packages. The broker needs Mosquitto, its client tools
-   and OpenSSL.
-2. Start the broker with the laptop’s current Wi-Fi IPv4 address. For
-   example, run `bash mqtt-demo.sh 192.168.0.108` if that address belongs
-   to the laptop. Wait for the MQTT test to pass and leave the terminal open.
-3. In another terminal, follow the [connected firmware guide](../firmware/README.md#connected-build).
-   The build embeds the broker address and device key. If either changes,
-   update the configuration, rebuild and flash the board again.
+1. Follow the [hardware guide](../docs/hardware-setup.md#first-time-setup)
+   to prepare the ESP32 and install Mosquitto, its client tools and OpenSSL.
+2. Run `bash mqtt-demo.sh 192.168.0.108`, replacing the example address with
+   the **laptop's Wi-Fi IPv4 address**. Wait for the MQTT test to pass and
+   leave the broker running.
+3. In a second terminal, follow the [connected build instructions](../firmware/README.md#connected-build)
+   through flashing. Skip the broker step if it is already running.
 
-The broker uses unencrypted MQTT on port 1884. Use a trusted lab network.
-The default configuration directory is `~/.config/smart-pod-demo/`. If
-`XDG_CONFIG_HOME` is set, the tools use `smart-pod-demo/` under that directory.
-Keep the credentials, firmware builds and local databases private.
+Use a trusted lab network. MQTT on port 1884 is unencrypted. Keep the
+broker settings and keys in `~/.config/smart-pod-demo/` private. If
+`XDG_CONFIG_HOME` is set, the tools use that directory's `smart-pod-demo/`
+subfolder instead. A changed broker address or device key requires a new
+firmware build and flash.
 
 ### Everyday startup
 
-With the configured ESP32 powered on, run the launcher from `gateway/`.
+Power on the configured ESP32 and start the launcher.
 
 ```bash
-python3 start.py --grace-seconds 30
+python3 start.py
 ```
 
-The launcher reuses a running broker or starts one from the saved settings.
-It then starts one subscriber for `pod.db` and the [local dashboard](http://127.0.0.1:5000/).
-Allow about a minute for PIR warm-up after powering on the board. Look for
-fresh heartbeat messages in the terminal. Use `--grace-seconds 300` for a
-five-minute arrival window.
+The launcher starts the MQTT subscriber and dashboard. It reuses a running
+broker or starts one from the saved configuration. Ctrl+C stops only the
+processes the launcher started.
 
-Press Ctrl+C to stop the processes the launcher started. A broker that was
-already running stays open. If a managed process exits, restart the launcher.
+Allow about a minute for PIR warm-up. Look for a heartbeat every 10 seconds
+in the terminal and **Sensor OK** on the dashboard. The dashboard refreshes
+every three seconds. To allow five minutes for arrival instead of the default
+30 seconds, launch with `python3 start.py --grace-seconds 300`.
+
+## Developer mode
+
+Flash the [developer firmware](../README.md#optional-developer-mode) once,
+then start the matching gateway.
+
+```bash
+python3 start.py --developer
+```
+
+1. Open [Developer](http://127.0.0.1:5000/developer). Choose **Normal** or
+   **Quick demo**, or enter custom values in seconds.
+2. Click **Save timers** and wait for **ESP32 confirmed**. This means a fresh
+   device report matches the saved vacancy and manual green settings.
+3. Switch to **User**, check sensor health and book a test slot.
+
+Both tabs and both presets use the same isolated test calendar and demo
+MQTT topics. Settings persist across restarts. Save changes before booking
+because they also affect active test reservations. The older `--quick-demo`
+flag runs the same mode.
+
+<details>
+<summary>How the ESP32 and gateway share timer settings</summary>
+
+The gateway applies arrival grace and minimum absence locally. An explicit
+`--grace-seconds` also updates the saved test grace. The gateway sends
+vacancy duration, green timeout and the return policy to
+`control/pod-01/demo/timers` every five seconds until the ESP32 reports
+matching values. The [five-byte command](../firmware/src/demo_timers.h)
+uses QoS 0 and is never retained. Changing vacancy duration resets the
+detector's quiet timer.
+
+</details>
 
 ## How booking decisions work
 
-First, the subscriber receives state changes, heartbeats and diagnostics
-at MQTT QoS 1. It checks each message before storing it. Only healthy
-`OCCUPIED` and `VACANT` reports give a definite occupancy result. The gateway
-starts with `UNKNOWN` and returns to it on broker loss or after 30 seconds
-without an accepted report.
-
-Next, the gateway evaluates the calendar as messages arrive and during
-silence. The following rules apply to a booking that has started.
-
-| Situation | Booking decision |
+| Situation | Gateway action |
 | --- | --- |
-| Healthy occupancy is confirmed, including when someone is already there | Check in the booking. |
-| After check-in, confirmed vacancy and continuous quiet for at least 11 minutes or one-third of the original duration, whichever is longer | Release the remaining time. |
-| Presence is uncertain at the start | Wait for arrival during the grace period. |
-| Healthy vacancy reports cover the start through the deadline | Release the remaining time once a qualifying report arrives at or after the deadline. |
-| Evidence is insufficient at the deadline | Protect the booking. A late arrival can still check in. |
-| An active booking reaches its end | Mark it completed, even if the pod remains occupied. |
+| Booking starts with confirmed occupancy, or someone arrives later | Check in the booking. |
+| Occupancy is uncertain or vacant at the start | Wait for arrival during the grace period. |
+| Healthy vacancy reports cover the start through the grace deadline | Release the no-show on the first qualifying report at or after the deadline. |
+| The gateway cannot verify the full grace period | Protect the reservation. A late arrival can still check in. |
+| Someone leaves after check-in | Release unused time once vacancy is confirmed and the continuous absence reaches the limit. |
+| An active booking reaches its scheduled end | Mark it completed even if someone is still inside. |
 
-The ESP32 needs **ten minutes of quiet** to confirm vacancy. The gateway’s
-**30-second demo grace period** starts at the scheduled booking time.
-Thus, a no-show release requires confirmed vacancy by the time the meeting
-starts. A single vacant reading at the deadline is insufficient.
+**No-show.** The pod must already be confirmed vacant when the booking
+starts. A single vacant reading at the deadline cannot establish that
+nobody arrived. A reconnect breaks continuity, as shown in the
+[Wi-Fi interruption trial](../docs/test-report.md#same-occupancy-different-decisions).
 
-After check-in, the gateway counts the ESP32's continuous quiet time
-(`quiet_ms`), including vacancy confirmation, capped by uninterrupted healthy
-reports since check-in. Detected activity resets the timer. A missing report,
-sensor fault or restart starts a new observation window. Release requires a
-fresh `VACANT` report at or beyond the limit. For a 30-minute booking this
-takes at least 11 minutes, and for a 60-minute booking it takes 20 minutes.
-A very still occupant can look absent to the sensors.
+**Early departure.** The absence must last at least the longer of the
+configured minimum and one-third of the original booking. The time spent
+confirming vacancy counts toward this limit. With regular settings, a
+30-minute booking requires 11 minutes away and a 60-minute booking
+requires 20. A detected return resets the timer.
 
-Only consecutive heartbeats can extend an existing vacancy interval.
-Reports must be less than 15 seconds apart. A sequence gap, restart,
-reconnect announcement, sensor uncertainty or estimated delay over two
-seconds breaks continuity. The delay estimate compares device uptime with
-the gateway’s monotonic clock. It cannot reveal a constant delay already
-present in the first sample.
-
-If the gateway stops, timed decisions pause. On restart, SQLite retains the
-reservation history, while the gateway waits for fresh occupancy evidence.
-See the [recorded trials](../docs/test-report.md#same-occupancy-different-decisions)
-for two examples of how this affects a booking.
+**Missing data.** A sequence gap, sensor fault or gap of 15 seconds or
+more breaks the evidence needed for release. The gateway returns to
+`UNKNOWN` on broker loss or after 30 seconds without an accepted report.
+The dashboard reads SQLite independently, so it can briefly show the
+last reading after a disconnect.
 
 ## Inspect the calendar and reports
 
-The [dashboard](../docs/architecture.md#reading-the-dashboard) refreshes
-every three seconds. It reads SQLite independently, so the last report
-can still look fresh briefly after the broker disconnects. Changing the
-calendar date only filters the schedule. The status panels show the present.
-
 ### Command-line calendar
 
-The following example uses the same practice calendar as the standalone
-dashboard. Omit `--db practice.db` to use the live calendar. Durations are
-in minutes. Replace `1` with the ID of the future reservation to cancel.
+Use the practice database to try the booking commands. Replace `1` with
+the ID printed when you create the reservation.
 
 ```bash
 .venv/bin/python booking.py --db practice.db create "Meeting A" --in-minutes 10 --duration 30
@@ -168,50 +146,58 @@ in minutes. Replace `1` with the ID of the future reservation to cancel.
 .venv/bin/python booking.py --db practice.db cancel 1
 ```
 
-For an exact start, replace `--in-minutes 10` with `--start` followed by a
-future ISO timestamp including its UTC offset. SQLite stores UTC. The CLI
-shows laptop local time and the dashboard uses Europe/Helsinki.
+Omit `--db practice.db` for the regular calendar or use `--db quick-demo.db`
+for developer mode. The CLI shows laptop local time, the dashboard uses
+Helsinki time and SQLite stores UTC.
 
 ### SQLite history
 
-In a second terminal, inspect recent reports and booking events with the
-SQLite command-line tool.
+Use the database from the [mode table](#choose-a-mode). These examples
+read the regular calendar.
 
 ```bash
-sqlite3 -header -column pod.db 'SELECT received_utc, sequence, occupancy, sensor_health FROM telemetry ORDER BY id DESC LIMIT 5'
-sqlite3 -header -column pod.db 'SELECT * FROM booking_events ORDER BY id DESC LIMIT 5'
+sqlite3 -readonly -header -column pod.db \
+  'SELECT received_utc, sequence, occupancy, sensor_health FROM telemetry ORDER BY id DESC LIMIT 5'
+sqlite3 -readonly -header -column pod.db \
+  'SELECT * FROM booking_events ORDER BY id DESC LIMIT 5'
 ```
 
-A stored report describes a past observation. A timeout does not add a new
-sensor row. For current booking states use the `booking_states` view or
-`booking.py list`. The `reservations.status` column only tracks creation
-and cancellation.
+A timeout leaves the last sensor row unchanged. For current booking states,
+use the `booking_states` view or `booking.py list`. The `reservations.status`
+column tracks only creation and cancellation.
 
 ## Troubleshooting
 
-| Symptom | What to check |
+| Symptom | First check |
 | --- | --- |
-| Dashboard port already in use | Stop any previous launcher or standalone Flask process, or use `python3 start.py --port 5050` and open port 5050. |
-| Gateway already running for this database | Use one subscriber per database. The launcher already starts one. |
+| Dashboard port in use | Stop the old dashboard or add `--port 5050` to the launcher and open [port 5050](http://127.0.0.1:5050/). |
+| Gateway already running | Use one subscriber per database. The launcher already starts one. |
 | Broker address unavailable | Check that the laptop still has the configured Wi-Fi address. |
-| No fresh reports | Check `wifi status`, `net iface` and `telemetry` in the ESP32 serial shell. Select `telemetry event` because the gateway ignores periodic raw samples. |
+| No fresh reports | Check the firmware matches the launcher mode. On the ESP32, check `wifi status`, `net iface` and `telemetry`. Use `telemetry event` to resume booking reports. |
+| Waiting for ESP32 confirmation | Check the developer build is flashed. Stop the launcher and any separately started demo broker, then restart the launcher to refresh topic permissions. |
 
 ## Tests without hardware
 
-Run the standard suite or focus on the simulated no-show scenarios.
+Run the standard suite with simulated sensor reports and temporary databases.
 
 ```bash
 .venv/bin/python -m pytest -q
-.venv/bin/python -m pytest -v tests/test_gateway.py -k no_show
 ```
 
-The optional integration tests use temporary databases and local brokers.
-They require the broker tools and free loopback ports 1884 and 5059.
+The optional integration tests use a local Mosquitto broker and free
+loopback ports 1884 and 5059. They cover message delivery, timeouts,
+reconnection and developer timer confirmation with a simulated ESP32.
 
 ```bash
-.venv/bin/python -m pytest -q tests/mqtt_smoke.py tests/stack_smoke.py
+.venv/bin/python -m pytest -q tests/stack_smoke.py tests/mqtt_smoke.py
 ```
 
-These tests exercise duplicate handling, the 30-second silence timeout,
-startup, simulated device restart and broker recovery. The [experiment
-guide](../experiments/README.md) covers the physical Wi-Fi interruption trial.
+## Code map
+
+| Start here | What to look for |
+| --- | --- |
+| [start.py](start.py) and [mqtt-demo.sh](mqtt-demo.sh) | Service startup, credentials and broker permissions |
+| [mqtt_handler.py](mqtt_handler.py) | MQTT validation, freshness and continuous vacancy |
+| [booking.py](booking.py) and [database.py](database.py) | Reservation rules, CLI and SQLite history |
+| [app.py](app.py), [templates](templates/) and [static](static/) | Flask routes, dashboard views and styling |
+| [timers.py](timers.py) | Presets, input validation and ESP32 confirmation |

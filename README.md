@@ -1,9 +1,16 @@
 # Smart Space Booking
+[Demo video: To be uploaded soon]
 
 **Smart Space Booking** is a single-pod prototype that checks people in
 automatically and frees unused time when nobody arrives or someone leaves
 early. An ESP32 estimates occupancy at the desk. A Python service on an
 Ubuntu laptop manages reservations.
+
+My main motivation was quite simple: to learn by doing it. 
+I had an ESP32 starter kit containing a microcontroller and several electronic components, including motion and distance sensors. Considering the available hardware, I decided to explore occupancy detection and how physical occupancy information could be used to improve the management of space reservations.
+I also wanted to take this opportunity to step outside my comfort zone. At the beginning of this project, I had no previous experience with either Zephyr RTOS or the MQTT protocol, both of which would eventually become important parts of the system. 
+
+
 
 The dashboard shows **physical occupancy** and **booking status** side by
 side. During a coffee break, for example, the pod can be vacant while the
