@@ -7,9 +7,13 @@ enum indicator { GREEN, YELLOW, RED, DARK, AUTOMATIC };
 
 #define LED_TEST_MS (5 * 60 * 1000)
 #define LED_CANCEL_MS 1000
-#define GREEN_SETUP_MS 60000
 
 struct indicator_test {
+#ifdef POD_QUICK_DEMO
+    struct demo_timers timers;
+    int64_t green_start_ms;
+    bool saw_nonvacant;
+#endif
     enum indicator mode;
     int64_t until_ms;
     int64_t pressed_ms;
@@ -23,7 +27,9 @@ static inline void indicator_select(struct indicator_test *test,
     test->until_ms = mode == AUTOMATIC ? 0 : now_ms + LED_TEST_MS;
 #ifdef POD_QUICK_DEMO
     if (mode == GREEN) {
-        test->until_ms = now_ms + GREEN_SETUP_MS;
+        test->green_start_ms = now_ms;
+        test->saw_nonvacant = false;
+        test->until_ms = now_ms + demo_defaults(test->timers).green_s * 1000;
     }
 #endif
     test->pressed = false;
@@ -64,12 +70,16 @@ static inline enum indicator indicator_output(struct indicator_test *test,
     }
     indicator_tick(test, now_ms);
 #ifdef POD_QUICK_DEMO
-    /* A tap lights green while the operator leaves. Ignore an old VACANT
-     * reading at the time of the tap. Let real entry change the LED once
-     * the desk has had time to settle. Never modify the detector here. */
-    if (test->mode == GREEN && state == VACANT && health == SENSOR_OK &&
-        now_ms >= test->until_ms - GREEN_SETUP_MS + VACANCY_TIME_MS) {
-        indicator_select(test, AUTOMATIC, now_ms);
+    /* A new vacancy ends setup immediately. An old VACANT reading at the
+     * tap must stay valid for a full quiet interval before we trust it. */
+    struct demo_timers timers = demo_defaults(test->timers);
+    if (test->mode == GREEN && timers.return_on_vacancy) {
+        if (state != VACANT) {
+            test->saw_nonvacant = true;
+        } else if (health == SENSOR_OK &&
+                   (test->saw_nonvacant || now_ms - test->green_start_ms >= timers.vacancy_s * 1000)) {
+            indicator_select(test, AUTOMATIC, now_ms);
+        }
     }
 #endif
     if (test->mode != AUTOMATIC) {

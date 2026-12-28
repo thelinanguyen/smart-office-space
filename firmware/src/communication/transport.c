@@ -25,6 +25,42 @@ static uint16_t packet_id;
 static bool connected, acknowledged;
 static int failure;
 
+#ifdef POD_QUICK_DEMO
+/* The MQTT thread hands updates to the sensor loop between readings. */
+K_MSGQ_DEFINE(timer_updates, sizeof(struct demo_timers), 1, 1);
+
+bool pod_take_timers(struct demo_timers *timers)
+{
+    return k_msgq_get(&timer_updates, timers, K_NO_WAIT) == 0;
+}
+
+static void receive_timers(struct mqtt_client *c, const struct mqtt_publish_param *msg)
+{
+    const struct mqtt_utf8 *topic = &msg->message.topic.topic;
+    uint8_t bytes[TIMER_BYTES];
+    struct demo_timers timers;
+    if (msg->message.payload.len != sizeof(bytes)) {
+        /* Close on unexpected length rather than leave a partially read frame. */
+        failure = -EMSGSIZE;
+        return;
+    }
+    failure = mqtt_readall_publish_payload(c, bytes, sizeof(bytes));
+    if (failure || msg->retain_flag || topic->size != sizeof(TIMER_TOPIC) - 1 ||
+        memcmp(topic->utf8, TIMER_TOPIC, topic->size) ||
+        !parse_timers(bytes, sizeof(bytes), &timers)) {
+        return;
+    }
+    k_msgq_purge(&timer_updates);
+    k_msgq_put(&timer_updates, &timers, K_NO_WAIT);
+}
+
+int pod_service_input(void)
+{
+    int rc = mqtt_input(&client);
+    return rc && rc != -EAGAIN ? rc : failure;
+}
+#endif
+
 static void on_event(struct mqtt_client *c, const struct mqtt_evt *evt)
 {
     if (evt->result) {
@@ -33,6 +69,15 @@ static void on_event(struct mqtt_client *c, const struct mqtt_evt *evt)
         connected = true;
     } else if (evt->type == MQTT_EVT_PUBACK && evt->param.puback.message_id == packet_id) {
         acknowledged = true;
+#ifdef POD_QUICK_DEMO
+    } else if (evt->type == MQTT_EVT_PUBLISH) {
+        receive_timers(c, &evt->param.publish);
+    } else if (evt->type == MQTT_EVT_SUBACK) {
+        const struct mqtt_binstr *codes = &evt->param.suback.return_codes;
+        if (codes->len != 1 || codes->data[0] != MQTT_QOS_0_AT_MOST_ONCE) {
+            printk("Timer subscription denied. Restart the demo broker with updated ACLs.\n");
+        }
+#endif
     } else if (evt->type == MQTT_EVT_DISCONNECT) {
         failure = -ENOTCONN;
     }
@@ -102,6 +147,21 @@ int pod_connect(const char *id)
         return rc;
     }
     rc = wait_for(&connected);
+#ifdef POD_QUICK_DEMO
+    if (!rc) {
+        /* Non-retained, idempotent commands. The gateway retries until the
+         * sensor loop reports the actual values in a telemetry snapshot. */
+        static const struct mqtt_topic topic = {
+            .topic = MQTT_UTF8_LITERAL(TIMER_TOPIC),
+            .qos = MQTT_QOS_0_AT_MOST_ONCE,
+        };
+        const struct mqtt_subscription_list sub = {
+            .list = &topic, .list_count = 1, .message_id = 1,
+        };
+        packet_id = sub.message_id;
+        rc = mqtt_subscribe(&client, &sub);
+    }
+#endif
     if (rc) {
         mqtt_abort(&client);
     }

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Developer · Smart Pod</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{% include 'header.html' %}
+<main>
+  <div class="top"><h1>Pod 01 timers</h1><span id="sync">Test calendar only</span></div>
+  {% for category,text in get_flashed_messages(with_categories=true) %}
+  <p role="status" class="notice {{category}}">{{text}}</p>
+  {% endfor %}
+  <div class="layout developer">
+    <section>
+      <form method="post" id="timers">
+        <input type="hidden" name="token" value="{{session.token}}">
+        <div class="bar">
+          <h2>Timing profile</h2>
+          <div class="presets" role="group" aria-label="Fill in a preset">
+            <button type="button">Normal</button>
+            <button type="button">Quick demo</button>
+          </div>
+        </div>
+        <p>Choose a preset or enter your own values in seconds.</p>
+        {% set help = {
+          'vacancy': 'How long the sensors must stay quiet before the pod is vacant.',
+          'grace': 'How long to wait for someone to arrive after a booking starts.',
+          'absence': 'Shortest time away before a checked-in booking can end early.',
+          'green': 'How long the BOOT button can keep the green LED on.'
+        } %}
+        {% for key, (title, low, high) in fields.items() %}
+        <label class="timer">
+          <span>{{title}}<small>{{help[key]}}</small></span>
+          <span class="seconds">
+            <input name="{{key}}" type="number" min="{{low}}" max="{{high}}" step="1"
+                   value="{{settings[key]}}" required aria-label="{{title}} in seconds">
+            <span aria-hidden="true">s</span>
+          </span>
+        </label>
+        {% endfor %}
+        <label class="timer policy">Return to automatic LED control
+          <select name="on_vacancy">
+            <option value="0" {% if not settings.on_vacancy %}selected{% endif %}>At timeout only</option>
+            <option value="1" {% if settings.on_vacancy %}selected{% endif %}>On vacancy or timeout</option>
+          </select>
+        </label>
+        <p>Saving affects active test bookings. Changing vacancy restarts the detector’s quiet timer.</p>
+        <div class="actions">
+          <small id="draft" role="status"></small>
+          <button type="reset">Reset edits</button>
+          <button class="primary">Save timers</button>
+        </div>
+      </form>
+    </section>
+    <aside>
+      <section id="device" role="status">{% include 'timer_status.html' %}</section>
+      <section>
+        <h2>Before testing</h2>
+        <h3><span class="led"></span>Green on BOOT</h3>
+        <p>In automatic mode, tap BOOT for immediate green. The sensors keep measuring. Hold BOOT for one second to go back to automatic.</p>
+        <h3>Early release preview</h3>
+        <p id="example"></p>
+        <p>The pod must be confirmed vacant. Absence must cover at least one third of the original booking and your minimum. The quiet time counts toward both.</p>
+      </section>
+    </aside>
+  </div>
+</main>
+<script>
+const presets = {{presets|tojson}};
+const form = document.getElementById('timers');
+const buttons = [...form.querySelectorAll('.presets button')];
+const device = document.getElementById('device');
+const value = key => Number(form.elements[key].value);
+const original = new URLSearchParams(new FormData(form)).toString();
+function preview() {
+  const profile = presets.findIndex(preset =>
+    Object.entries(preset).every(([key, seconds]) => value(key) === Number(seconds)));
+  buttons.forEach((button, i) => button.setAttribute('aria-pressed', i === profile));
+  const changed = new URLSearchParams(new FormData(form)).toString() !== original;
+  document.getElementById('draft').textContent = changed ?
+    (profile < 0 ? 'Custom' : buttons[profile].textContent) + ' · Unsaved' : '';
+  const earliest = Math.max(60, value('vacancy'), value('absence'));
+  document.getElementById('example').textContent = !form.checkValidity() ? '' :
+    earliest >= 180 ? 'A 3-minute booking is too short to release early with these settings.' :
+    'For a 3-minute booking, allow at least ' + earliest + ' seconds away after check-in.';
+}
+buttons.forEach((button, i) => button.addEventListener('click', () => {
+  for (const [key, seconds] of Object.entries(presets[i])) form.elements[key].value = Number(seconds);
+  preview();
+}));
+form.addEventListener('input', preview);
+form.addEventListener('reset', () => setTimeout(preview));
+preview();
+async function refresh() {
+  try {
+    const response = await fetch('/developer/status', {signal: AbortSignal.timeout(5000)});
+    if (!response.ok) throw Error();
+    const html = await response.text();
+    if (device.innerHTML !== html) device.innerHTML = html;
+  } catch {
+    device.textContent = 'Dashboard offline · retrying';
+  }
+  setTimeout(refresh, 3000);
+}
+setTimeout(refresh, 3000);
+</script>
+</body>
+</html>

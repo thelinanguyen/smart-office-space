@@ -12,3 +12,9 @@ bool pod_network_ready(void);
 int pod_connect(const char *id);
 int pod_publish(const char *topic, const char *payload);
 void pod_close(bool clean);
+
+#ifdef POD_QUICK_DEMO
+#include "../demo_timers.h"
+int pod_service_input(void);
+bool pod_take_timers(struct demo_timers *timers);
+#endif

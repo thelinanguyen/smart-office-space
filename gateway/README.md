@@ -15,6 +15,7 @@ leaves the gateway running, so it can still make booking decisions.
 | File or folder | Purpose |
 | --- | --- |
 | [start.py](start.py) | Starts the broker if needed, then launches the MQTT subscriber and dashboard. |
+| [timers.py](timers.py) | Validates test timings and compares saved settings with ESP32 reports. |
 | [mqtt-demo.sh](mqtt-demo.sh) | Configures a local Mosquitto broker, creates credentials and tests message delivery. |
 | [mqtt_handler.py](mqtt_handler.py) | Validates incoming reports, checks for silence and tracks continuous vacancy. |
 | [booking.py](booking.py) | Defines reservation rules and provides a command-line calendar. |
@@ -54,9 +55,20 @@ transitions. Press Ctrl+C before starting the full demo on the same port.
 ## Run the live demo
 
 For filming with the special Quick demo firmware, follow the
-[short recording guide](../docs/demo.md). The launcher flag
-`--quick-demo` selects a separate calendar and a separate set of MQTT
-topics. The steps below describe regular operation.
+[short recording guide](../docs/demo.md). Run `python3 start.py --developer`
+or its alias `--quick-demo` for the **User** and **Developer** tabs on the
+isolated test calendar. The regular launcher has no timer controls.
+
+The gateway reads the saved grace and minimum absence each time it evaluates
+bookings. An explicit `--grace-seconds` also updates the saved test grace.
+It sends vacancy and green settings on `control/pod-01/demo/timers` as a
+non-retained QoS 0 message. Two big-endian unsigned 16-bit integers give
+the durations in seconds. A final byte enables return on vacancy (1) or
+timeout only (0). The gateway retries every five seconds until the ESP32
+echoes those three values in the `timers` array of a fresh report.
+Mismatched reports cannot authorize check-in or release. Older demo firmware
+without this field can still run its original Quick demo timings, but cannot
+confirm or apply edits to device settings.
 
 ### First-time setup
 

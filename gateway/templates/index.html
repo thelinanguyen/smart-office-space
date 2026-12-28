@@ -1,11 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pod 01 · Smart Pod</title><link rel="stylesheet" href="/static/style.css"></head>
-<body><header><nav><strong><i></i> Smart Pod</strong><span>Helsinki · Local calendar</span></nav></header>
+<body>{% include 'header.html' %}
 <main><div class="top"><h1>Pod 01</h1><span id="sync">Updates every 3 seconds</span></div>
-{% if quick_demo %}
-<p class="notice"><strong>Quick demo</strong> · 20 s of quiet for vacancy · 1 min minimum absence after check-in</p>
-{% endif %}
 {% for category,text in get_flashed_messages(with_categories=true) %}<p role="status" class="notice {{category}}">{{text}}</p>{% endfor %}
 <div class="layout"><div id="live">{% include 'live.html' %}</div>
 <aside><section><h2>New reservation</h2>

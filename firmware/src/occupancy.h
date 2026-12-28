@@ -9,18 +9,15 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#ifdef POD_QUICK_DEMO
+#include "demo_timers.h"
+#endif
 
 /* Motion uses the 5th to 95th percentile spread, in millimetres. */
 #define SAMPLE_INTERVAL_MS 200
 #define SHORT_WINDOW_MS 10000
-#ifdef POD_QUICK_DEMO
-/* Keep the motion history shorter than the quiet period in both builds. */
-#define MEDIUM_WINDOW_MS 15000
-#define VACANCY_TIME_MS 20000
-#else
 #define MEDIUM_WINDOW_MS 180000
 #define VACANCY_TIME_MS 600000
-#endif
 #define SHORT_MOTION_MM 20
 #define MEDIUM_MOTION_MM 15
 #define MIN_ECHO_MM 20
@@ -30,8 +27,10 @@
 #define JITTER_PERCENT 1
 #define STABLE_RANGE_MM 12
 #define MAX_SAMPLE_GAP_MS 3500
-#define MIN_SHORT_SAMPLES (SHORT_WINDOW_MS / SAMPLE_INTERVAL_MS * 40 / 100)
+#define MIN_SAMPLES(ms) ((ms) / SAMPLE_INTERVAL_MS * 40 / 100)
+#define MIN_SHORT_SAMPLES MIN_SAMPLES(SHORT_WINDOW_MS)
 
+/* Reserve enough space to switch to normal timings without reallocating. */
 #define WINDOW_CAPACITY (MEDIUM_WINDOW_MS / SAMPLE_INTERVAL_MS + 1)
 
 enum sensor_health {
@@ -52,6 +51,9 @@ extern const char *const state_names[];
 extern const char *const health_names[];
 
 struct occupancy {
+#ifdef POD_QUICK_DEMO
+    struct demo_timers timers;
+#endif
     enum occupancy_state state;
     enum sensor_health health;
     int short_range_mm;

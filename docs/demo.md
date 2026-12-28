@@ -8,6 +8,8 @@ You can schedule a meeting about two minutes ahead.
 ## One-time setup for a recording session
 
 1. Close Minicom and stop the previous dashboard launcher with Ctrl+C.
+   If you started `mqtt-demo.sh` separately, stop it too so the launcher
+   can update the broker's topic permissions.
    Use the [configured workspace](hardware-setup.md) and saved Wi-Fi
    profile. From the Zephyr workspace, build once and flash the board.
 
@@ -24,14 +26,46 @@ You can schedule a meeting about two minutes ahead.
 
    ```bash
    cd ~/smart-pod-project/smart-pod-booking
-   python3 gateway/start.py --quick-demo
+   python3 gateway/start.py --developer
    ```
 
-3. Open or reload [Pod 01](http://127.0.0.1:5000/). Check for the **Quick demo**
-   banner and fresh data. Allow the initial 60-second PIR warm-up once per
-   boot. Wait for sensor health OK and leave the board powered throughout.
-   The launcher uses `gateway/quick-demo.db` and the ESP32 sends reports to
-   `pods/pod-01/demo/`. The regular gateway listens on separate topics.
+3. Open [Developer](http://127.0.0.1:5000/developer), choose **Quick demo**,
+   click **Save timers** and wait for **ESP32 confirmed**. Switch to **User**
+   to book. Allow the initial 60-second PIR warm-up once per boot. Wait for
+   sensor health OK and leave the board powered throughout.
+
+## Adjust timers between takes
+
+The **User** and **Developer** tabs share the test calendar. Switching tabs
+keeps your settings. Select either preset to fill the form, edit any value
+in whole seconds, then click **Save timers**. **Reset edits** restores the
+last values loaded into the form. You can change timings without flashing again.
+
+| Setting | Normal preset | Quick demo preset | Custom range |
+| --- | --- | --- | --- |
+| Green on a BOOT tap from automatic | Immediate | Immediate | Fixed |
+| Vacancy confirmation | 600 s | 20 s | 5–3600 s |
+| No-show grace | 30 s | 30 s | 1–3600 s |
+| Minimum absence | 660 s | 60 s | 1–86400 s |
+| Manual green timeout | 300 s | 60 s | 1–3600 s |
+| Return to automatic | Timeout only | Confirmed vacancy or timeout | Either policy |
+
+Changes apply to active test bookings too. Set the timers **before** booking.
+Changing the vacancy duration clears the sensor history and restarts the
+quiet timer. Changing any ESP32 setting cancels a current green override.
+The sensor fault indication always takes priority. The two examples in the
+table use movement history windows of 180 s and 15 s respectively.
+
+The gateway saves the settings in `gateway/quick-demo.db` and uses them again
+on restart. The ESP32 starts with Quick demo after reset. The gateway sends
+the saved values again if needed. **ESP32 confirmed** means a fresh device
+report matches the saved vacancy and green settings. Check the **User** tab
+separately for sensor health. If confirmation stalls, check that the new
+demo firmware is flashed and restart the launcher with the old broker stopped.
+
+The Normal preset reproduces regular timer values on the isolated test calendar.
+The board continues publishing on `pods/pod-01/demo/`. To use the regular
+calendar again, follow [Return to normal](#return-to-normal).
 
 ## Before each take
 
@@ -40,11 +74,12 @@ step out of sensor range. You can also type `podled green` in Minicom.
 Leave BOOT released during reset. If you have been testing other colors,
 hold BOOT for a second to resume automatic mode before tapping it.
 
-The LED lights green right away. During setup, the dashboard may still show
+With Quick demo selected the LED lights green right away. During setup, the dashboard may still show
 Occupied. After 20 seconds of low PIR and stable distance, the ESP32 can
-confirm vacancy. The temporary green light hands control back to the
-detector once vacancy is healthy and at least 20 seconds have passed since
-the tap. It also ends after 60 seconds, on sensor failure, or on `podled auto`.
+confirm vacancy. A new healthy vacancy confirmation hands control back
+to the detector immediately. If the pod was already vacant at the tap,
+the firmware waits for another full quiet interval before accepting that
+reading. Manual green also ends after 60 seconds, on sensor failure or on `podled auto`.
 You can walk back in without touching the button again.
 
 If the light is already green in automatic mode and the dashboard says
@@ -72,15 +107,9 @@ trigger release. Motion, unstable echoes and the PIR's high period can all
 delay vacancy. For the recording, keep the Quick demo banner visible or
 caption the shortened timings.
 
-| Timing | Regular build | Quick demo |
-| --- | --- | --- |
-| Medium movement window | 180 s | 15 s |
-| Quiet time to confirm vacancy | 10 min | 20 s |
-| Default arrival grace period | 30 s | 30 s |
-| Minimum absence after check-in | 11 min | 1 min |
-
-Both gateways use the longer of the minimum absence and one-third of the
-original booking length. A shorter quiet period makes a still occupant
+Early release requires the longer of the minimum absence and one-third of the
+original booking length. For a six-minute booking, even a one-minute minimum
+requires two minutes away. A shorter quiet period makes a still occupant
 easier to mistake for an empty chair. Use these settings only for filming.
 
 ## Return to normal

@@ -1,0 +1,10 @@
+<header><nav>
+  <strong><i></i> Smart Pod</strong>
+  {% if quick_demo %}
+  <div class="tabs">
+    <a href="/" {% if request.endpoint == 'home' %}aria-current="page"{% endif %}>User</a>
+    <a href="/developer" {% if request.endpoint == 'developer' %}aria-current="page"{% endif %}>Developer</a>
+  </div>
+  <span>Helsinki · Test calendar</span>
+  {% else %}<span>Helsinki · Local calendar</span>{% endif %}
+</nav></header>

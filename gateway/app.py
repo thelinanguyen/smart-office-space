@@ -6,12 +6,14 @@ The MQTT gateway handles timed decisions even when the browser is closed.
 """
 
 import argparse
+from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 import secrets
 from zoneinfo import ZoneInfo
 
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
 
+import timers
 from booking import cancel, create, utc_text
 from database import DEFAULT_DB, open_database, parse_calendar_args
 from mqtt_handler import STALE_SECONDS
@@ -86,6 +88,8 @@ def create_app(path=DEFAULT_DB, *, quick_demo=False):
         if "db" not in g:
             g.db = open_database(path)
             g.db.row_factory = sqlite3.Row
+            if quick_demo:
+                timers.initialize(g.db)
         return g.db
 
     @app.teardown_appcontext
@@ -97,6 +101,40 @@ def create_app(path=DEFAULT_DB, *, quick_demo=False):
     def local(value, fmt="%H:%M"):
         return datetime.fromisoformat(value).astimezone(LOCAL).strftime(fmt)
 
+    def require_token():
+        if not session.get("token") or request.form.get("token") != session["token"]:
+            abort(403, "Refresh the dashboard and try again.")
+
+    def timer_data():
+        db = connection()
+        settings = timers.load(db)
+        return dict(settings=settings, sync=timers.status(db, settings, STALE_SECONDS))
+
+    if quick_demo:
+        @app.route("/developer", methods=["GET", "POST"])
+        def developer():
+            if request.method == "POST":
+                require_token()
+                try:
+                    settings = timers.parse_form(request.form)
+                    timers.save(connection(), settings)
+                    flash("Timers saved for the test calendar.", "ok")
+                except ValueError as error:
+                    flash(str(error), "error")
+                return redirect(url_for("developer"), code=303)
+            session.setdefault("token", secrets.token_hex(24))
+            response = app.make_response(render_template(
+                "developer.html", quick_demo=True, fields=timers.FIELDS,
+                presets=[asdict(timers.NORMAL), asdict(timers.QUICK)], **timer_data()))
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        @app.get("/developer/status")
+        def timer_status():
+            response = app.make_response(render_template("timer_status.html", **timer_data()))
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
     @app.get("/", endpoint="home")
     @app.get("/live")
     def dashboard():
@@ -107,6 +145,8 @@ def create_app(path=DEFAULT_DB, *, quick_demo=False):
         except (ValueError, OverflowError):
             abort(400)
         session.setdefault("token", secrets.token_hex(24))
+        if quick_demo:
+            data.update(timer_data())
         lead = timedelta(minutes=2 if quick_demo else 10)
         default = (now + lead).strftime("%H:%M") if day == now.date() else "09:00"
         response = app.make_response(render_template(
@@ -118,8 +158,7 @@ def create_app(path=DEFAULT_DB, *, quick_demo=False):
     @app.post("/bookings")
     @app.post("/bookings/<int:number>/cancel")
     def change(number=None):
-        if not session.get("token") or request.form.get("token") != session["token"]:
-            abort(403, "Refresh the dashboard and try again.")
+        require_token()
         day = request.form["day"]
         try:
             day = date.fromisoformat(day).isoformat()

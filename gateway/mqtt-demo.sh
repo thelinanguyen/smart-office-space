@@ -22,9 +22,11 @@ mosquitto_passwd -U passwords
 cat > topics.acl <<'ACL'
 user pod-01
 topic write pods/pod-01/#
+topic read control/pod-01/demo/timers
 
 user gateway
 topic read pods/pod-01/#
+topic write control/pod-01/demo/timers
 ACL
 cat > broker.conf <<CONFIG
 listener 1884 $host

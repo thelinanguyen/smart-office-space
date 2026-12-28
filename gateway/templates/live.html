@@ -1,3 +1,7 @@
+{% if quick_demo %}
+<p class="notice timing {{sync[0]}}"><strong>{{settings.label}}</strong> · {{settings.vacancy}} s vacancy ·
+{{settings.grace}} s grace · {{settings.absence}} s minimum absence · {{sync[1]}}</p>
+{% endif %}
 <div class="hero">
 <div class="sensor {{tone}}"><span>Physical occupancy</span><strong>{{label}}</strong>
 {% if fresh %}Sensor {{sample.sensor_health}} · {{age}}s ago

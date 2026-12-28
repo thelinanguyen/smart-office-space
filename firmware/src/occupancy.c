@@ -26,6 +26,29 @@ const char *const health_names[] = {
     [SENSOR_FAILED] = "FAILED",
 };
 
+static int vacancy_ms(const struct occupancy *d)
+{
+#ifdef POD_QUICK_DEMO
+    return demo_defaults(d->timers).vacancy_s * 1000;
+#else
+    (void)d;
+    return VACANCY_TIME_MS;
+#endif
+}
+
+/* Scale the two history windows down for short filming intervals. */
+static int short_ms(const struct occupancy *d)
+{
+    int half = vacancy_ms(d) / 2;
+    return half < SHORT_WINDOW_MS ? half : SHORT_WINDOW_MS;
+}
+
+static int medium_ms(const struct occupancy *d)
+{
+    int history = vacancy_ms(d) * 3 / 4;
+    return history < MEDIUM_WINDOW_MS ? history : MEDIUM_WINDOW_MS;
+}
+
 static int median(const int *samples)
 {
     int sorted[MEDIAN_SAMPLES];
@@ -89,7 +112,7 @@ static int percentile_range(struct occupancy *d, uint32_t now, uint32_t window_m
         n++;
     }
 
-    if (window_ms == SHORT_WINDOW_MS) {
+    if (window_ms == (uint32_t)short_ms(d)) {
         d->short_count = n;
     }
     /* The current sample is always included. Trim 5% from each tail. */
@@ -109,16 +132,17 @@ static bool detect_motion(struct occupancy *d, int64_t now_ms, int mm)
     uint32_t now = (uint32_t)now_ms;
     d->window[d->next].time_ms = now;
     d->window[d->next].mm = mm;
-    d->next = (d->next + 1) % WINDOW_CAPACITY;
-    if (d->count < WINDOW_CAPACITY) {
+    int capacity = medium_ms(d) / SAMPLE_INTERVAL_MS + 1;
+    d->next = (d->next + 1) % capacity;
+    if (d->count < capacity) {
         d->count++;
     }
 
-    d->short_range_mm = percentile_range(d, now, SHORT_WINDOW_MS, mm);
-    d->medium_range_mm = percentile_range(d, now, MEDIUM_WINDOW_MS, mm);
+    d->short_range_mm = percentile_range(d, now, short_ms(d), mm);
+    d->medium_range_mm = percentile_range(d, now, medium_ms(d), mm);
 
-    int oldest = d->count < WINDOW_CAPACITY ? 0 : d->next;
-    bool has_history = now - d->window[oldest].time_ms >= SHORT_WINDOW_MS;
+    int oldest = d->count < capacity ? 0 : d->next;
+    bool has_history = now - d->window[oldest].time_ms >= (uint32_t)short_ms(d);
     int margin = stability_limit(mm) - STABLE_RANGE_MM;
     return d->short_range_mm >= SHORT_MOTION_MM + margin ||
            (has_history && d->medium_range_mm >= MEDIUM_MOTION_MM + margin) ||
@@ -176,7 +200,7 @@ void occupancy_update(struct occupancy *d, int64_t now_ms, int pir, int mm)
     }
 
     if (pir == 1 && d->pir_was_low) {
-        d->retrigger_until_ms = now_ms + SHORT_WINDOW_MS;
+        d->retrigger_until_ms = now_ms + short_ms(d);
     }
     d->pir_was_low = pir == 0;
 
@@ -212,7 +236,8 @@ void occupancy_update(struct occupancy *d, int64_t now_ms, int pir, int mm)
     d->recent_count--;
 
     bool motion = detect_motion(d, now_ms, filtered);
-    if (pir >= 0 && d->short_count >= MIN_SHORT_SAMPLES) {
+    int min_short_samples = MIN_SAMPLES(short_ms(d));
+    if (pir >= 0 && d->short_count >= min_short_samples) {
         d->health = SENSOR_OK;
     }
     if (motion) {
@@ -224,17 +249,17 @@ void occupancy_update(struct occupancy *d, int64_t now_ms, int pir, int mm)
          */
         update_quiet(d, now_ms, filtered);
         /* Occasional missed echoes are fine, sparse data is not quiet. */
-        if (d->quiet_ms >= SHORT_WINDOW_MS && d->short_count < MIN_SHORT_SAMPLES) {
+        if (d->quiet_ms >= short_ms(d) && d->short_count < min_short_samples) {
             reset_quiet(d);
             return;
         }
-        if (d->state == OCCUPIED && !motion && d->quiet_ms >= SHORT_WINDOW_MS) {
+        if (d->state == OCCUPIED && !motion && d->quiet_ms >= short_ms(d)) {
             d->state = POSSIBLY_VACANT;
         }
         /* The median can lag a new movement. Wait for
          * another echo if the newest reading is outside the quiet range.
          */
-        if (d->quiet_ms >= VACANCY_TIME_MS && within_quiet_range(d, mm)) {
+        if (d->quiet_ms >= vacancy_ms(d) && within_quiet_range(d, mm)) {
             d->state = VACANT;
         }
     }

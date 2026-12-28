@@ -7,6 +7,7 @@ so bookings can end even when the device stops reporting.
 
 import argparse
 import fcntl
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
 import logging
@@ -17,6 +18,7 @@ import time
 
 import paho.mqtt.client as mqtt
 
+import timers
 from booking import MAX_GAP, MIN_ABSENCE, advance
 from database import open_database, parse_calendar_args, record
 
@@ -58,10 +60,13 @@ def decode(topic, payload, topics=TOPICS):
 
 
 class Gateway:
-    def __init__(self, db, grace_seconds=30, *, quick_demo=False):
-        self.grace_seconds = grace_seconds
+    def __init__(self, db, grace_seconds=None, *, quick_demo=False):
+        self.grace_seconds = grace_seconds or 30
         self.topics = DEMO_TOPICS if quick_demo else TOPICS
-        self.min_absence = timedelta(minutes=1) if quick_demo else MIN_ABSENCE
+        self.min_absence = MIN_ABSENCE
+        self.settings = None
+        self.reported_timers = None
+        self.retry_at = 0
         self.db = db
         self.last_seen = None
         self.vacancy = self.absence = None
@@ -71,6 +76,35 @@ class Gateway:
         self.boot = None
         self.clock_offset = None
         self.occupancy = "UNKNOWN"
+
+        if quick_demo:
+            timers.initialize(db)
+            self.settings = timers.load(db)
+            if grace_seconds is not None:
+                self.settings = replace(self.settings, grace=grace_seconds)
+                timers.save(db, self.settings)
+            self.refresh_timers()
+
+    def refresh_timers(self):
+        if self.settings is None:
+            return
+        saved = timers.load(self.db)
+        if saved.board != self.settings.board:
+            self.invalidate("Waiting for updated ESP32 timers")
+            self.retry_at = 0
+        self.settings = saved
+        self.grace_seconds = saved.grace
+        self.min_absence = timedelta(seconds=saved.absence)
+
+    def sync_timers(self, client):
+        # Non-retained, sent only on the demo control topic. A broker PUBACK
+        # would not tell us whether the sensor loop applied the request.
+        if self.settings is None or self.reported_timers == self.settings.board:
+            return
+        now = time.monotonic()
+        if now >= self.retry_at:
+            client.publish(timers.CONTROL_TOPIC, self.settings.command(), qos=0, retain=False)
+            self.retry_at = now + 5
 
     def invalidate(self, reason):
         self.last_seen = None
@@ -83,6 +117,7 @@ class Gateway:
             self.invalidate("STALE: no fresh telemetry for 30 s")
 
     def tick(self, *, now=None):
+        self.refresh_timers()
         now = now or datetime.now(timezone.utc)
         self.check_timeout(time.monotonic())
         for number, old, new in advance(self.db, self.occupancy, self.grace_seconds,
@@ -103,6 +138,8 @@ class Gateway:
             return
         try:
             sample = decode(topic, payload, self.topics)
+            if self.settings is not None:
+                reported = timers.reported(sample)
         except ValueError as error:
             self.vacancy = self.absence = None
             logging.warning("Ignored %s | %s", topic, error)
@@ -122,6 +159,16 @@ class Gateway:
         if not record(self.db, topic, sample, received_at.isoformat()):
             logging.warning("Ignored duplicate, out-of-order sample or old boot")
             return
+
+        if self.settings is not None:
+            self.refresh_timers()
+            self.reported_timers = reported
+            timers.feedback(self.db, received_at, reported)
+            # Original quick-demo firmware always uses the Quick demo preset.
+            # Do not let an old or mismatched timing interval authorize release.
+            if (reported or timers.QUICK.board) != self.settings.board:
+                self.invalidate("ESP32 timers differ from developer settings")
+                return
 
         state = sample["occupancy"]
         health = sample["sensor_health"]
@@ -175,6 +222,8 @@ class Gateway:
 def on_connect(client, gateway, flags, reason, properties):
     if reason.is_failure:
         raise ConnectionError(f"MQTT connection refused: {reason}")
+    gateway.retry_at = 0
+    gateway.reported_timers = None
     rc, _ = client.subscribe([(topic, 1) for topic in gateway.topics])
     if rc != mqtt.MQTT_ERR_SUCCESS:
         raise ConnectionError(mqtt.error_string(rc))
@@ -207,6 +256,8 @@ def run(gateway, host, password):
                 if rc != mqtt.MQTT_ERR_SUCCESS:
                     raise ConnectionError(mqtt.error_string(rc))
                 gateway.tick()
+                if client.is_connected():
+                    gateway.sync_timers(client)
         except OSError as error:
             gateway.invalidate(f"MQTT unavailable ({error}). Retrying in 5 s")
         finally:
@@ -218,11 +269,13 @@ def run(gateway, host, password):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--grace-seconds", type=int, default=30,
-                        help="Arrival grace period (demo default 30, normal 300)")
+    parser.add_argument("--grace-seconds", type=int,
+                        help="Arrival grace in seconds (default 30, overrides saved demo grace)")
     args = parse_calendar_args(parser)
-    if args.grace_seconds <= 0:
+    if args.grace_seconds is not None and args.grace_seconds <= 0:
         parser.error("--grace-seconds must be positive")
+    if args.quick_demo and args.grace_seconds and args.grace_seconds > 3600:
+        parser.error("Developer grace must be at most 3600 seconds")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "smart-pod-demo"
     try:
@@ -243,7 +296,7 @@ def main():
     try:
         logging.info("Broker %s:1884 | database=%s | occupancy=UNKNOWN", listener[1], args.db)
         if args.quick_demo:
-            logging.info("Quick demo | 20 s vacancy | demo MQTT topics only")
+            logging.info("Developer controls enabled | demo MQTT topics only")
         run(Gateway(db, args.grace_seconds, quick_demo=args.quick_demo), listener[1], password)
     except KeyboardInterrupt:
         logging.info("Gateway stopped")

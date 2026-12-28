@@ -6,6 +6,7 @@
  */
 
 #include <errno.h>
+#include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
@@ -14,13 +15,13 @@
 
 #include <zephyr/input/input.h>
 #ifdef CONFIG_SHELL
-#include <string.h>
 #include <zephyr/shell/shell.h>
 #endif
 
 #include "indicator.h"
 #ifdef CONFIG_MQTT_LIB
 #include "communication/telemetry.h"
+#include "communication/transport.h"
 #else
 #define telemetry_update(...) ((void)0)
 #endif
@@ -72,6 +73,37 @@ static bool configure_indicators(void)
 }
 
 static struct occupancy detector;
+
+#ifdef POD_QUICK_DEMO
+
+static void apply_timers(void)
+{
+    struct demo_timers next;
+    if (!pod_take_timers(&next)) {
+        return;
+    }
+    struct demo_timers old = demo_defaults(detector.timers);
+    if (same_timers(old, next)) {
+        return;
+    }
+    /* A new window length must start with an empty ring and fresh evidence. */
+    if (old.vacancy_s != next.vacancy_s) {
+        memset(&detector, 0, sizeof(detector));
+    }
+    detector.timers = next;
+    k_spinlock_key_t key = k_spin_lock(&led_test_lock);
+    led_test.timers = next;
+    if (led_test.mode == GREEN) {
+        indicator_select(&led_test, AUTOMATIC, 0);
+    }
+    k_spin_unlock(&led_test_lock, key);
+    printk("Developer timers: vacancy %u s, green %u s, return on vacancy %u\n",
+           next.vacancy_s, next.green_s, next.return_on_vacancy);
+}
+#else
+#define apply_timers() ((void)0)
+#endif
+
 static struct gpio_callback pir_callback;
 static K_SEM_DEFINE(pir_rise, 0, 1);
 
@@ -125,8 +157,8 @@ static int cmd_podled(const struct shell *sh, size_t argc, char **argv)
         shell_print(sh, "External LEDs follow the detector.");
 #ifdef POD_QUICK_DEMO
     } else if (mode == GREEN) {
-        shell_print(sh, "Quick demo: green for setup only. Auto on confirmed vacancy "
-                    "or timeout (%d s left).", seconds);
+        shell_print(sh, "Manual green. Check Developer for the return policy "
+                    "(%d s left).", seconds);
 #endif
     } else {
         shell_print(sh, "LED test: %s (%d s left). Sensor failure cancels the test.",
@@ -231,7 +263,7 @@ int main(void)
 
 #ifdef CONFIG_MQTT_LIB
 #ifdef POD_QUICK_DEMO
-    printk("Quick demo: 20 s vacancy. Run gateway/start.py --quick-demo.\n");
+    printk("Demo timers enabled. Run gateway/start.py --developer.\n");
 #endif
 #ifdef POD_AUTO_WIFI
     printk("Automatic Wi-Fi enabled. Use wifi status to check association.\n");
@@ -254,6 +286,7 @@ int main(void)
     return 0; /* Leave the final LED on until reset. */
 #endif
     while (k_uptime_get() < ready_ms) {
+        apply_timers();
         telemetry_update(&detector, k_uptime_get(), -1, false, -1, -ENODATA);
         update_led(k_uptime_get());
         k_msleep(100);
@@ -271,6 +304,7 @@ int main(void)
 #endif
 
     while (1) {
+        apply_timers();
         int mm = -1;
 
         int ret = sensor_sample_fetch(ultrasonic);

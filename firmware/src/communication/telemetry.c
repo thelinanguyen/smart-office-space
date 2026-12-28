@@ -46,6 +46,9 @@ void telemetry_update(const struct occupancy *d, int64_t now_ms,
                       int pir, bool rise, int distance_mm, int error)
 {
     struct snapshot sample = {
+#ifdef POD_QUICK_DEMO
+        .timers = demo_defaults(d->timers),
+#endif
         .state = d->state, .health = d->health, .uptime_ms = now_ms,
         .quiet_ms = d->quiet_ms, .pir = pir, .rise = rise,
         .distance_mm = distance_mm, .error = error,
@@ -109,13 +112,20 @@ static int send_sample(const char *topic, struct snapshot s, bool raw, struct to
             return -EMSGSIZE;
         }
     }
+#ifdef POD_QUICK_DEMO
+    char timing[40];
+    snprintf(timing, sizeof(timing), ",\"timers\":[%u,%u,%u]",
+             s.timers.vacancy_s, s.timers.green_s, s.timers.return_on_vacancy);
+#else
+    const char *timing = "";
+#endif
     int n = snprintf(payload, sizeof(payload),
         "{\"device_id\":\"pod-01\",\"boot_id\":\"%08x%08x\",\"sequence\":%u,"
         "\"occupancy\":\"%s\",\"sensor_health\":\"%s\","
-        "\"uptime_ms\":%lld,\"quiet_ms\":%lld%s}",
+        "\"uptime_ms\":%lld,\"quiet_ms\":%lld%s%s}",
         (unsigned)boot_id[0], (unsigned)boot_id[1], (unsigned)++sequence,
         state_names[s.state], health_names[s.health],
-        (long long)s.uptime_ms, (long long)s.quiet_ms, extra);
+        (long long)s.uptime_ms, (long long)s.quiet_ms, extra, timing);
     if (n < 0 || (size_t)n >= sizeof(payload)) {
         return -EMSGSIZE;
     }
@@ -132,9 +142,18 @@ static int run_session(void)
     struct schedule plan;
     struct totals raw = {0}, events = {0};
     bool first = true;
+#ifdef POD_QUICK_DEMO
+    struct demo_timers last = {0};
+#endif
     int rc = 0;
 
     while (!rc && pod_network_ready()) {
+#ifdef POD_QUICK_DEMO
+        rc = pod_service_input();
+        if (rc) {
+            break;
+        }
+#endif
         int64_t now = k_uptime_get();
         enum mode mode = atomic_get(&requested);
         if (!first && plan.mode == COMPARE && mode == COMPARE && now >= plan.end) {
@@ -158,6 +177,12 @@ static int run_session(void)
 
         struct snapshot s = latest();
         unsigned actions = schedule_next(&plan, now, s.state, s.health);
+#ifdef POD_QUICK_DEMO
+        if (!same_timers(last, s.timers)) {
+            actions |= SEND_STATE;
+            last = s.timers;
+        }
+#endif
         if (actions & SEND_STATE) {
             rc = send_sample(PREFIX "occupancy", s, false, &events);
         }

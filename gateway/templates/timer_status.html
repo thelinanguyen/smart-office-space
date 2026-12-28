@@ -1,0 +1,9 @@
+<div class="saved">Saved profile · {{settings.label}}</div>
+<h2 class="{{sync[0]}}">{{sync[1]}}</h2>
+<p>{{sync[2]}}</p>
+<dl>
+  <div><dt>Vacancy</dt><dd>{{settings.vacancy}} s</dd></div>
+  <div><dt>No-show grace</dt><dd>{{settings.grace}} s</dd></div>
+  <div><dt>Minimum absence</dt><dd>{{settings.absence}} s</dd></div>
+  <div><dt>Manual green</dt><dd>{{'Vacancy or ' if settings.on_vacancy}}{{settings.green}} s</dd></div>
+</dl>

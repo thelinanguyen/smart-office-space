@@ -17,8 +17,8 @@ def parse_calendar_args(parser):
     """Keep the launcher, subscriber and dashboard on the same calendar."""
     calendar = parser.add_mutually_exclusive_group()
     calendar.add_argument("--db", type=Path, default=DEFAULT_DB)
-    calendar.add_argument("--quick-demo", action="store_true",
-                          help="Use the isolated filming calendar and short demo timers")
+    calendar.add_argument("--quick-demo", "--developer", action="store_true",
+                          help="Use the isolated filming calendar and adjustable timers")
     args = parser.parse_args()
     if args.quick_demo:
         args.db = QUICK_DEMO_DB

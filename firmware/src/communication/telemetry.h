@@ -8,6 +8,9 @@
 #include "../occupancy.h"
 
 struct snapshot {
+#ifdef POD_QUICK_DEMO
+    struct demo_timers timers;
+#endif
     enum occupancy_state state;
     enum sensor_health health;
     int64_t uptime_ms;

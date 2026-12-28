@@ -41,3 +41,47 @@ dialog p{margin-bottom:24px}
 .danger,.danger:hover{color:white;background:#9f392c}
 @media(min-width:1450px){nav,main{max-width:1320px}}
 @media(max-width:850px){.hero footer{grid-column:1/-1}}
+.tabs,.presets{display:flex;gap:4px;padding:4px;border-radius:12px;background:#edf2ed}
+.tabs a,.presets button{border:0;border-radius:9px;color:#49665d;background:transparent;text-decoration:none;font-size:14px;font-weight:600;padding:7px 16px}
+.tabs a:hover,.presets button:hover{background:#e2ebe2}
+.tabs [aria-current],.presets [aria-pressed=true]{color:white;background:#196850}
+.timing{margin-top:0}
+.timing.pending,.timing.offline{background:#fff0c8;color:#6b4617}
+.developer{align-items:start}
+.timer{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0;padding:16px 0;border-top:1px solid #e8eee8;font-size:16px}
+.timer small{margin-top:4px;font-weight:400}
+.seconds{flex:none;display:flex;align-items:center;gap:8px;color:#516b62}
+.timer input{width:102px;text-align:right;font-size:16px;font-weight:600;color:#163d34;margin:0;font-variant-numeric:tabular-nums}
+.policy{flex-wrap:wrap;border-bottom:1px solid #e8eee8}
+.policy select{font:500 14px system-ui;color:inherit;background:white;border:1px solid #cbd6d0;border-radius:9px;padding:10px}
+.actions{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:22px}
+.actions .primary{margin:0;width:auto;padding:10px 24px}
+#draft{margin-right:auto;font-weight:600;color:#8a5018}
+#device{background:#123f35;color:#e3f2e8;border:none}
+.saved{text-transform:uppercase;letter-spacing:1px;font-size:12px}
+#device h2{margin-top:10px;letter-spacing:-.7px;font-size:23px;color:#ffda8a}
+#device .ready{color:#ccf7a1}
+#device p{color:#e3f2e8;margin:4px 0 16px}
+dl{margin:0;border-top:1px solid #53786d;padding-top:10px}
+dl div{display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:14px}
+dd{margin:0;font-weight:600;text-align:right}
+.developer h3{margin:16px 0 0;font-size:15px}
+.developer h3+p{margin:4px 0 0}
+.developer section p:last-child{margin-bottom:0}
+.led{display:inline-block;width:10px;height:10px;background:#45af53;border-radius:50%;margin-right:8px}
+@media(max-width:850px){
+  nav:has(.tabs)>span{display:none}
+  .developer aside{display:contents}
+  #device{grid-row:1}
+  #device dl{display:grid;grid-template-columns:1fr 1fr;gap:2px 24px}
+}
+@media(max-width:520px){
+  .tabs a,.presets button{padding:7px 10px}
+  .tabs a{font-size:13px}
+  .timer{font-size:14px;gap:10px}
+  .timer input{width:82px;padding:6px}
+  #device dl{display:block}
+  #draft:not(:empty){width:100%}
+  .actions .primary{padding:10px 14px}
+  nav:has(.tabs) strong{font-size:18px;gap:6px}
+}

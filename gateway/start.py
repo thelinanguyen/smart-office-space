@@ -32,14 +32,14 @@ def listening(host, port):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=5000)
-    parser.add_argument("--grace-seconds", type=int, default=30)
+    parser.add_argument("--grace-seconds", type=int)
     args = parse_calendar_args(parser)
     conf = CONFIG / "broker.conf"
     if not conf.exists():
         parser.error("First run mqtt-demo.sh with your laptop Wi-Fi IP to configure the broker.")
     host = next((line.split()[2] for line in conf.read_text().splitlines()
                  if line.startswith("listener 1884 ")), None)
-    if not host or not PYTHON.exists() or args.grace_seconds <= 0:
+    if not host or not PYTHON.exists() or (args.grace_seconds is not None and args.grace_seconds <= 0):
         parser.error("Check broker.conf, gateway/.venv and the positive grace period.")
     if listening("127.0.0.1", args.port):
         parser.error("Dashboard port already in use. Stop the old dashboard first.")
@@ -75,7 +75,8 @@ def main():
         else:
             print("Reusing existing broker", flush=True)
         calendar = ["--quick-demo"] if args.quick_demo else ["--db", args.db.resolve()]
-        launch(PYTHON, "mqtt_handler.py", "--grace-seconds", str(args.grace_seconds), *calendar)
+        grace = ["--grace-seconds", str(args.grace_seconds)] if args.grace_seconds else []
+        launch(PYTHON, "mqtt_handler.py", *grace, *calendar)
         launch(PYTHON, "app.py", *calendar, "--port", str(args.port))
         while True:
             for child in children:

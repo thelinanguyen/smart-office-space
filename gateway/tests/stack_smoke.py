@@ -5,16 +5,75 @@ and a broker interruption. These tests require Mosquitto and free loopback
 ports 1884 and 5059.
 """
 
+from http.cookiejar import CookieJar
 import os
+from queue import Queue
+import re
+import shutil
 import socket
 import sqlite3
 import subprocess
 import sys
 import time
-from urllib.request import urlopen
+from urllib.parse import urlencode
+from urllib.request import build_opener, HTTPCookieProcessor, urlopen
 
-from mqtt_smoke import process, wait_for
+import paho.mqtt.client as mqtt
+
+import timers
+from mqtt_handler import DEMO_TOPICS
+from mqtt_smoke import ROOT, process, wait_for
 from test_gateway import TOPIC, message
+
+
+def test_developer_timer_round_trip(tmp_path):
+    """Use a temporary filming calendar and a simulated pod on loopback."""
+    with socket.socket() as check:
+        check.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        check.bind(("127.0.0.1", 1884))
+    for source in [*ROOT.glob("*.py"), ROOT / "mqtt-demo.sh"]:
+        shutil.copy(source, tmp_path)
+    shutil.copytree(ROOT / "templates", tmp_path / "templates")
+    (tmp_path / ".venv").symlink_to(ROOT / ".venv")
+    config = tmp_path / "smart-pod-demo"
+    config.mkdir()
+    (config / "broker.conf").write_text("listener 1884 127.0.0.1\n")
+    env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path))
+    log = tmp_path / "stack.log"
+    url = "http://127.0.0.1:5059/developer"
+    browser = build_opener(HTTPCookieProcessor(CookieJar()))
+    cmd = [sys.executable, tmp_path / "start.py", "--developer", "--port", "5059"]
+    with process(cmd, log, env) as stack:
+        wait_for(stack, log, "Subscribed")
+        wait_for(stack, log, "Running on")
+        commands = Queue()
+        pod = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        pod.username_pw_set("pod-01", (config / "pod-01.key").read_text().strip())
+        pod.on_connect = lambda c, *args: c.subscribe(timers.CONTROL_TOPIC)
+        pod.on_message = lambda c, user, msg: commands.put(msg.payload)
+        pod.connect("127.0.0.1", 1884)
+        pod.loop_start()
+        try:
+            pod.publish(DEMO_TOPICS[0], message(timers=[20, 60, 1]), qos=1).wait_for_publish(3)
+            wait_for(stack, log, "reported=OCCUPIED")
+            with browser.open(url, timeout=3) as page:
+                token = re.search('name="token" value="([^"]+)"', page.read().decode())[1]
+            body = urlencode(dict(token=token, vacancy=90, green=120,
+                                  grace=15, absence=100, on_vacancy=0)).encode()
+            with browser.open(url, data=body, timeout=3) as page:
+                assert b"Waiting for confirmation" in page.read()
+            command = commands.get(timeout=7)
+            if command == timers.QUICK.command():
+                command = commands.get(timeout=7)
+            assert command == timers.Timers(90, 15, 100, 120, False).command()
+            pod.publish(DEMO_TOPICS[0], message(sequence=6, uptime_ms=70000,
+                        timers=[90, 120, 0], occupancy="CHECKING"), qos=1).wait_for_publish(3)
+            wait_for(stack, log, "reported=CHECKING")
+            with browser.open(url + "/status", timeout=3) as page:
+                assert b"ESP32 confirmed" in page.read()
+        finally:
+            pod.disconnect()
+            pod.loop_stop()
 
 
 def test_stack(tmp_path):

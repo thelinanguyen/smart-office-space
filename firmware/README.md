@@ -36,7 +36,7 @@ Follow a reading from the sensors to the broker in the table below.
 | Goal | Build directory | What to expect |
 | --- | --- | --- |
 | [Run the complete prototype](#connected-build) | `build_pod_auto_wifi` or `build_pod_mqtt` | Live sensors, LEDs, MQTT and a serial shell |
-| [Film short bookings](../docs/demo.md) | `build_pod_quick_demo` | Live sensors with 20-second vacancy timing and separate demo MQTT topics |
+| [Film short bookings](../docs/demo.md) | `build_pod_quick_demo` | Adjustable timers, 20-second initial vacancy timing and separate demo MQTT topics |
 | [Inspect sensor readings](#offline-build) | `build_detection` | Live sensors, LEDs and CSV output over USB |
 | [Check the green LED](#quick-vacancy-led-check) | `build_led_check` | Simulated readings and a visible LED sequence |
 | [Test only the broker connection](mqtt_test/README.md) | `build_mqtt_test` | One diagnostic message per boot, with retries on error |
@@ -189,9 +189,18 @@ still check you in. Return to automatic mode to demonstrate live sensing.
 The five minutes start at selection, independently of any booking.
 
 For a filmed walk-in, use the [Quick demo build](../docs/demo.md).
-It releases the green override automatically once the detector has confirmed
-vacancy and at least 20 seconds have elapsed since selection. It times out
-after 60 seconds even if the area remains occupied.
+By default a new vacancy confirmation ends the green override. If the
+detector was already reporting vacancy at selection, it waits another
+20 seconds to accept that reading. The override times out after 60 seconds
+even if the area remains occupied.
+
+Only this build accepts timer changes from the **Developer** tab. The MQTT
+thread validates the [five-byte command](src/demo_timers.h) and puts the
+latest request in a Zephyr message queue. The sensor loop applies it between
+readings, then includes the effective values in its next report. Changing
+vacancy resets the detector and scales the short and medium motion windows
+to half and three quarters of that period, capped at 10 and 180 seconds.
+The board keeps the values in RAM. The gateway restores them on reconnect.
 
 ## Quick vacancy LED check
 
