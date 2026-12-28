@@ -1,138 +1,207 @@
-# Smart Pod Booking
+# Smart Space Booking
 
+**Smart Space Booking** is a single-pod prototype that checks people in
+automatically and frees unused time when nobody arrives or someone leaves
+early. An ESP32 estimates occupancy at the desk. A Python service on an
+Ubuntu laptop manages reservations.
 
+The dashboard shows **physical occupancy** and **booking status** side by
+side. During a coffee break, for example, the pod can be vacant while the
+reservation stays active.
 
+## User view
 
-Smart Pod Booking is a prototype that automatically frees a reserved office
-pod when nobody arrives. An ESP32 estimates occupancy from motion and
-distance readings. A local booking service on Ubuntu uses those reports
-to check people in, release unused time, or keep a reservation when the
-evidence is uncertain.
+Reserve a slot, cancel a future booking and follow live updates.
 
-![alt text](dashboard.png)
-![alt text](hardware.jpg)
+[![User dashboard with live occupancy and the reservation calendar](dashboard_user.png)](dashboard_user.png)
 
+## Developer view
 
-[Watch the 2:13 lab replay](docs/smart-pod-demo.mp4) · [Run the live demo](docs/demo.md) · [Read the test report](docs/test-report.md)
+Adjust test timings and check which settings the ESP32 has applied.
 
+[![Developer dashboard with editable timers and ESP32 confirmation](dashboard_dev.png)](dashboard_dev.png)
 
+## Components and architecture
 
-## How it works
+![PIR and ultrasonic sensors feed an ESP32 that drives three LEDs and sends MQTT reports over Wi-Fi to an Ubuntu laptop. The Python gateway and Flask dashboard share SQLite.](docs/system-architecture.svg)
 
-![PIR and ultrasonic sensors feed the ESP32, which drives the LEDs and publishes MQTT reports over Wi-Fi. On Ubuntu, the Python gateway and Flask dashboard share a SQLite database.](docs/system-architecture.svg)
+### Hardware
 
-In automatic mode the LEDs show physical occupancy. The dashboard also shows booking status,
-so a pod can display a green LED while a reservation is still active.
-Use the [BOOT button or serial shell](firmware/README.md#manual-led-test) to test individual colors without changing the sensor reports.
-Steady yellow means the detector is uncertain. Blinking yellow signals a sensor fault.
+![Smart Space Booking prototype with ESP32, sensors and status LEDs](hardware.jpg)
 
-1. **Sense movement.** An ESP32 running C firmware on Zephyr RTOS combines
-   a PIR motion sensor with an HC-SR04 ultrasonic distance sensor. It tracks
-   changes in distance so the chair can move between sessions. Three LEDs
-   show the detector’s status.
-2. **Report changes.** A separate firmware thread sends occupancy changes,
-   sensor failures and ten-second heartbeats over Wi-Fi to a Mosquitto MQTT
-   broker. The ESP32 keeps sampling if the connection drops.
-3. **Manage bookings.** A Python gateway checks each report for freshness
-   and continuity, then records readings and booking events in SQLite.
-   A Flask dashboard lets users reserve the pod, cancel future bookings
-   and see physical occupancy alongside calendar status.
-
-[System architecture](docs/architecture.md)
-
-### When does a booking get released?
-
-Three timers govern booking releases.
-
-| Timer | What it controls |
+| Component | Role |
 | --- | --- |
-| **10 minutes of quiet** on the ESP32 | The detector confirms vacancy when the PIR signal stays low and distance readings remain stable. |
-| **30 seconds from the booking start** on the gateway | The demo gives the occupant time to arrive. Healthy vacancy reports must cover the entire grace period, including a report at or after the deadline. |
-| **11 minutes or one-third of the original booking, whichever is longer** | After check-in, one continuous quiet period of this length and confirmed vacancy release the remaining time. |
+| DOIT ESP32 DevKit V1 | Samples the sensors, estimates occupancy and drives the LEDs even if Wi-Fi drops. |
+| PIR motion sensor | Detects movement and interrupts the quiet timer when motion resumes. |
+| HC-SR04 ultrasonic sensor | Measures changes in distance toward the chair. The chair can move between sessions without recalibration. |
+| Green, yellow and red LEDs | Show the local detector state. Each LED has a 220 Ω series resistor. |
+| Ubuntu laptop | Hosts the MQTT broker, booking service, database and dashboard. |
 
-For a no-show release, the pod must already be confirmed vacant when the
-booking starts. A reconnect starts a new observation interval, so reports
-after the reconnect cannot establish what happened earlier. After check-in, the ten minutes needed
-to confirm vacancy count toward the absence limit. A detected return resets
-the timer. Separate breaks never add up.
+[Wiring, ECHO voltage divider and GPIO map](docs/hardware-setup.md)
 
-## Experiment results
+### Software
 
-| Physical trial | Observed outcome |
+| Layer | What it does |
 | --- | --- |
-| Empty pod throughout the grace period | The gateway released a three-minute booking 30.707 seconds after it began. |
-| Checked-in occupant sat still and then stepped away | The booking remained checked in until the scheduled end. |
-| Checked-in occupant left the pod and stayed away | With vacancy confirmed, the gateway automatically released the remaining booking time when the continuous absence reached the limit. |
-| Missing ultrasonic echo | The dashboard showed a sensor fault and the gateway protected the booking. |
-| Brief ESP32 Wi-Fi interruption during the grace period | The device reconnected without rebooting. The gateway protected the booking despite a fresh vacancy report. |
+| [Firmware](firmware/README.md) · C and Zephyr RTOS | Filters distance readings, combines them with PIR activity and estimates occupancy. A separate thread handles MQTT. |
+| [Messaging](firmware/src/communication/telemetry.c) · Wi-Fi and Mosquitto | Carries occupancy changes, sensor faults and a heartbeat every 10 seconds. |
+| [Gateway](gateway/mqtt_handler.py) · Python and Paho MQTT | Checks report order, freshness and continuity before passing evidence to the [booking rules](gateway/booking.py). |
+| [Storage](gateway/database.py) · SQLite | Stores sensor reports, reservations and a history of booking decisions. |
+| [Dashboard](gateway/app.py) · Flask | Displays the calendar in Helsinki time and refreshes live status every three seconds. The gateway continues working when the browser closes. |
 
-[Compare the release and reconnect timelines](docs/test-report.md#same-occupancy-different-decisions)
+[Architecture and data flow](docs/architecture.md)
 
-**Limitations.** These individual trials at one desk cannot establish an
-accuracy rate. The sensors cannot identify the reservation holder, and a
-person sitting very still at startup may remain undetected.
+## Basic workflow
 
-### MQTT benchmark
+1. **Reserve a time.** The dashboard rejects overlapping bookings. At the scheduled start, the gateway checks for healthy occupancy reports.
+2. **Check in or release a no-show.** Confirmed occupancy checks the booking in. A no-show release requires confirmed vacancy at the start and continuous healthy reports through the arrival grace period. A gap in that evidence protects the booking.
+3. **Handle a break or early departure.** Once someone checks in, the gateway tracks continuous absence. A detected return resets the timer. If vacancy is confirmed and the absence is long enough, the remaining time becomes available.
+4. **Finish the booking.** A reservation that stays active completes at its scheduled end, even if the sensors still detect someone.
 
-Across three paired one-minute trials, the broker acknowledged **900
-periodic messages and 20 event-driven messages**. The device continued
-sampling locally in both modes. The byte counts cover JSON payloads only
-and exclude protocol overhead and retransmissions.
+In automatic mode, **green** means confirmed vacancy, **red** means occupied,
+**steady yellow** means the detector is still checking, and **blinking yellow**
+signals a sensor fault. A [manual LED test](firmware/README.md#manual-led-test)
+changes only the lights. It cannot check anyone in or release a booking.
 
-![Event mode used 97.78% fewer messages and 98.41% fewer JSON payload bytes across three paired trials.](docs/telemetry.svg)
+### How long does the system wait?
 
-[Measurement method](docs/test-report.md#communication-benchmark) · [Run totals](experiments/telemetry.csv)
+| Setting | Normal | Quick demo |
+| --- | ---: | ---: |
+| Quiet time to confirm vacancy | 10 min | 20 s |
+| No-show grace from the booking start | 30 s | 30 s |
+| Minimum continuous absence after check-in | 11 min | 1 min |
+| Manual green returns to automatic | After 5 min | On new confirmed vacancy or after 60 s |
 
-## Run locally
+**Vacancy confirmation** is a sensor decision. The PIR must stay low and
+the measured distance must remain stable within the detector's tolerance.
+**Early release** is a booking decision. It requires confirmed vacancy and
+an absence lasting at least the longer of the configured minimum and
+one-third of the original booking.
+
+These timers overlap. For a three-minute Quick demo booking, the pod can
+turn green after 20 quiet seconds and the booking can be released after
+60 continuous seconds away, once the gateway receives a qualifying report.
+
+## How to run
 
 ### Try the calendar without hardware
 
-From the repository root, create a Python environment and launch the
-dashboard with a separate practice database.
+On Ubuntu with Python 3.12 and `python3-venv` installed, run the following
+commands from the repository root. The first two also prepare the gateway
+for the hardware setup.
 
 ```bash
-cd gateway
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python app.py --db practice.db
+python3 -m venv gateway/.venv
+gateway/.venv/bin/python -m pip install -r gateway/requirements.txt pytest
+gateway/.venv/bin/python gateway/app.py --db gateway/practice.db
 ```
 
 Open [the dashboard](http://127.0.0.1:5000/). Create a future reservation,
-try an overlapping time, then cancel the original. Live readings and
-automatic booking decisions require the gateway. Press Ctrl+C to stop the
-practice dashboard before starting the full system.
+try an overlapping time, then cancel the original. This runs the calendar
+alone, so live readings and automatic decisions are unavailable. Press
+Ctrl+C before starting another dashboard on the same port.
 
-### Run the full prototype
+### Run with the ESP32
 
-The lab setup uses a DOIT ESP32 DevKit V1 and an Ubuntu laptop. For a first
-installation, follow the [wiring and setup guide](docs/hardware-setup.md),
-prepare the [gateway environment](gateway/README.md), then configure the
-[broker and connected firmware](firmware/README.md).
-
-With the board and laptop configured, run from the repository root.
+For a configured board and laptop, run the launcher from the repository root.
 
 ```bash
-python3 gateway/start.py --grace-seconds 30
+python3 gateway/start.py
 ```
 
-Open [the dashboard](http://127.0.0.1:5000/). Allow about a minute for PIR
-warm-up. Use `--grace-seconds 300` for a five-minute arrival window. This
-setting leaves the ESP32’s ten-minute vacancy timer unchanged. Press Ctrl+C
-to stop the services started by the launcher.
+<details>
+<summary>First-time setup for the board and laptop</summary>
 
-Use a trusted lab network. MQTT traffic is unencrypted and the dashboard
-is local to the laptop. The firmware embeds the broker address and device
-key. Keep credentials, databases and firmware builds out of version control.
+1. Prepare the Python environment above. Follow the [hardware and workspace guide](docs/hardware-setup.md#first-time-setup)
+   for wiring, Mosquitto installation and the Zephyr workspace.
+2. Run `bash gateway/mqtt-demo.sh 192.168.0.108`, replacing the example
+   address with the laptop's Wi-Fi IPv4 address. Leave the broker running.
+3. Connect the ESP32 over USB and close Minicom. In another terminal at
+   the repository root, run `bash firmware/install-wifi.sh`. Enter the
+   2.4 GHz Wi-Fi credentials and confirm flashing the intended board.
+   See the [connected build guide](firmware/README.md#connected-build)
+   for the manual alternative.
+4. Start the launcher using the command above. It reuses the running
+   broker and can start it on later runs using the saved configuration.
 
-## Explore the code and tests
+</details>
 
-| Question | Entry point |
+Open [Pod 01](http://127.0.0.1:5000/). Allow about a minute for PIR warm-up,
+then check for fresh reports and sensor health **OK**. The regular calendar
+uses `gateway/pod.db`. Press Ctrl+C to stop the launcher. A broker you
+started separately stays running until you stop it.
+
+### Optional developer mode
+
+Run `python3 gateway/start.py --developer` with the matching demo firmware
+to rehearse check-in, no-show and early departure. Both tabs use **separate
+test topics and a test calendar** (`gateway/quick-demo.db`). Selecting
+the Normal preset keeps test bookings isolated.
+
+<details>
+<summary>Flash the developer firmware and start the test calendar</summary>
+
+After the initial Wi-Fi setup, stop the regular launcher and close Minicom.
+With the repository and Zephyr workspace in sibling directories, build and
+flash the demo firmware once.
+
+```bash
+cd ../zephyrproject
+source .venv/bin/activate
+umask 077
+west build -b doit_esp32_devkit_v1/esp32/procpu -d build_pod_quick_demo \
+  ../smart-pod-booking/firmware -- -DEXTRA_CONF_FILE=mqtt_test/prj.conf -DPOD_QUICK_DEMO=ON
+west flash -d build_pod_quick_demo
+cd ../smart-pod-booking
+python3 gateway/start.py --developer
+```
+
+Open [Developer](http://127.0.0.1:5000/developer). Choose **Quick demo** or
+enter custom values in seconds, click **Save timers** and wait for **ESP32
+confirmed**. Switch to **User** to check sensor health and book a slot.
+The [timer settings](gateway/timers.py) persist across restarts. You can
+edit them between tests without flashing again.
+
+To restore regular operation, stop the launcher, run
+`west flash -d build_pod_auto_wifi` from the activated Zephyr workspace
+if you used the Wi-Fi installer, then run `python3 gateway/start.py` from
+the repository root.
+
+</details>
+
+## Tests and results
+
+Run the gateway tests without hardware from the repository root.
+
+```bash
+(cd gateway && .venv/bin/python -m pytest -q)
+```
+
+See the [firmware host tests](firmware/README.md#run-tests-without-an-esp32)
+and [gateway test instructions](gateway/README.md#tests-without-hardware) for additional checks.
+The [automated booking scenarios](gateway/tests/test_quick_demo.py) use
+simulated sensor reports to test early departure and return.
+
+| Recorded lab trial | Result |
 | --- | --- |
-| How are sensors and LEDs connected to Zephyr? | [Sensor loop and GPIO handling](firmware/src/main.c) |
-| How do readings become occupancy decisions? | [Detector](firmware/src/occupancy.c) |
-| What prompts an MQTT message? | [Scheduler](firmware/src/communication/schedule.h) |
-| Which measurements can the server trust? | [Gateway](gateway/mqtt_handler.py) |
-| How do reservations change state? | [Booking engine](gateway/booking.py) |
+| Empty pod with continuous reports | The gateway released a three-minute booking 30.707 seconds after its start. |
+| Wi-Fi interruption during the same grace period | The gateway kept the booking even though the pod reported vacancy after reconnecting. |
+| Brief absence after check-in | The reservation stayed active through its scheduled end. |
+| Disconnected ultrasonic sensor | The yellow LED blinked, the dashboard showed a sensor fault and the gateway protected the booking. |
+
+Across three paired one-minute trials, the broker acknowledged **20
+event-driven messages versus 900 periodic messages**. The ESP32 kept
+sampling in both modes. JSON payload bytes fell by 98.41%, partly because
+event messages carried fewer fields. The measurements exclude network
+headers and retransmissions.
+
+[Trial timelines and measurement method](docs/test-report.md) · [Benchmark chart](docs/telemetry.svg) · [Recorded totals](experiments/telemetry.csv)
 
 ## Limitations
-A still occupant can remain unconfirmed, and the browser may show an old reading until its freshness timeout. The short demo demonstrates decisions under specific conditions. Repeated trials with independent timestamps would be needed for an accuracy estimate.
+
+- The sensors detect activity without identifying the person. Someone sitting very still at startup may remain undetected. Trials at one desk cannot establish an accuracy rate.
+- Short demo timers increase the chance of mistaking a still occupant for an empty chair. The dashboard can show the last reading for up to 30 seconds before marking it stale.
+- The dashboard runs locally and MQTT traffic is unencrypted. Use a trusted lab network and keep credentials, databases and firmware builds private.
+
+
+[Watch the lab replay](docs/smart-pod-demo.mp4) · [Test report](docs/test-report.md)
