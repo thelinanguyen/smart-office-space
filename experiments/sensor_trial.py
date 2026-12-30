@@ -1,10 +1,5 @@
-"""Record one minute of ESP32 sensor readings and MQTT traffic.
-
-Run with the gateway online and Minicom closed. The script starts the
-firmware's comparison mode over USB, captures raw reports over MQTT and
-replays them through the C detector. Each run gets a folder under runs/
-with the raw messages, sample CSV and any captured traffic counters.
-"""
+"""One-minute desk trial using the connected firmware and Zephyr virtualenv.
+Automates sensor data collection and experimental validation"""
 
 import argparse
 import csv
@@ -30,7 +25,7 @@ SCENARIOS = {"still": "OCCUPIED", "typing": "OCCUPIED", "empty": "VACANT",
 
 def compile_detector(binary):
     subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
-                    "-I", SRC, HERE / "occupancy_replay.c", SRC / "occupancy.c", "-o", binary], check=True)
+                    "-I", SRC, HERE / "replay.c", SRC / "occupancy.c", "-o", binary], check=True)
 
 
 def samples(lines):

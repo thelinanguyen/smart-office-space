@@ -1,12 +1,9 @@
 # Smart Pod system architecture
 
 The diagram shows how the pod hardware on the left works with the Ubuntu
-laptop on the right. Follow the arrows from the sensors to see how a
-physical change in the pod reaches the dashboard.
+laptop on the right. 
 
 [![The ESP32 reads both sensors, drives the LEDs and publishes reports over Wi-Fi. On Ubuntu, the Python gateway and Flask dashboard share SQLite.](system-architecture.svg)](system-architecture.svg)
-
-[Open the full-size diagram](system-architecture.svg)
 
 First, the PIR sensor detects motion, while the HC-SR04 ultrasonic sensor
 measures distance. The ESP32 runs Zephyr RTOS and combines both readings
@@ -29,7 +26,7 @@ pod status and calendar in a web browser. The two-way arrows show that users
 can also create and cancel reservations through the dashboard. Closing the
 browser leaves the gateway running, so it can still manage bookings.
 
-## Timers
+## Timers (can be adjusted in developer mode)
 
 | Time | Owner | Meaning |
 | --- | --- | --- |
@@ -42,10 +39,10 @@ browser leaves the gateway running, so it can still manage bookings.
 
 ## Reading the dashboard
 
-![Smart Pod dashboard with physical occupancy, booking status and the reservation calendar](dashboard(sensor_on).png)
+![Smart Pod dashboard with physical occupancy, booking status and the reservation calendar](../dashboard_user.png)
 
 First, check **Physical occupancy** to see what the sensors last reported.
-The sensor health and time since the last update help you judge how recent
+The sensor health and time since the last update help us judge how recent
 and reliable that reading is. For example, **Occupied — verifying vacancy**
 means the detector previously confirmed occupancy and is now waiting to see
 whether the quiet period lasts long enough to confirm vacancy.

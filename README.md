@@ -1,20 +1,14 @@
 # Smart Space Booking
-[Demo video: To be uploaded soon]
 
-**Smart Space Booking** is a single-pod prototype that checks people in
+**Smart Space Booking** is a prototype that checks people in
 automatically and frees unused time when nobody arrives or someone leaves
 early. An ESP32 estimates occupancy at the desk. A Python service on an
 Ubuntu laptop manages reservations.
 
-My main motivation was quite simple: to learn by doing it. 
-I had an ESP32 starter kit containing a microcontroller and several electronic components, including motion and distance sensors. Considering the available hardware, I decided to explore occupancy detection and how physical occupancy information could be used to improve the management of space reservations.
-I also wanted to take this opportunity to step outside my comfort zone. At the beginning of this project, I had no previous experience with either Zephyr RTOS or the MQTT protocol, both of which would eventually become important parts of the system. 
+My main motivation behind this project was quite simple: to explore and learn new tech stacks, and the best way (in my humble opinion) was to doing them. I also wanted to take this opportunity to step outside my comfort zone. At the beginning of this project, I had no previous experience with either Zephyr RTOS or the MQTT protocol, both of which would eventually become important parts of the system. 
 
+I had an ESP32 starter kit containing several electronic components, including motion and distance sensors. Considering the available hardware, I decided to explore occupancy detection and how physical occupancy information could be used to improve the management of space reservations.
 
-
-The dashboard shows **physical occupancy** and **booking status** side by
-side. During a coffee break, for example, the pod can be vacant while the
-reservation stays active.
 
 ## User view
 
@@ -24,9 +18,16 @@ Reserve a slot, cancel a future booking and follow live updates.
 
 ## Developer view
 
-Adjust test timings and check which settings the ESP32 has applied.
-
 [![Developer dashboard with editable timers and ESP32 confirmation](dashboard_dev.png)](dashboard_dev.png)
+
+
+**Vacancy confirmation** is a sensor decision. The PIR must stay low and
+the measured distance must remain stable within the detector's tolerance.
+**Early release** is a booking decision. It requires confirmed vacancy and
+an absence lasting at least the longer of the configured minimum and
+one-third of the original booking.
+
+This settings can be adjusted in developer mode
 
 ## Components and architecture
 
@@ -56,8 +57,6 @@ Adjust test timings and check which settings the ESP32 has applied.
 | [Storage](gateway/database.py) · SQLite | Stores sensor reports, reservations and a history of booking decisions. |
 | [Dashboard](gateway/app.py) · Flask | Displays the calendar in Helsinki time and refreshes live status every three seconds. The gateway continues working when the browser closes. |
 
-[Architecture and data flow](docs/architecture.md)
-
 ## Basic workflow
 
 1. **Reserve a time.** The dashboard rejects overlapping bookings. At the scheduled start, the gateway checks for healthy occupancy reports.
@@ -69,25 +68,6 @@ In automatic mode, **green** means confirmed vacancy, **red** means occupied,
 **steady yellow** means the detector is still checking, and **blinking yellow**
 signals a sensor fault. A [manual LED test](firmware/README.md#manual-led-test)
 changes only the lights. It cannot check anyone in or release a booking.
-
-### How long does the system wait?
-
-| Setting | Normal | Quick demo |
-| --- | ---: | ---: |
-| Quiet time to confirm vacancy | 10 min | 20 s |
-| No-show grace from the booking start | 30 s | 30 s |
-| Minimum continuous absence after check-in | 11 min | 1 min |
-| Manual green returns to automatic | After 5 min | On new confirmed vacancy or after 60 s |
-
-**Vacancy confirmation** is a sensor decision. The PIR must stay low and
-the measured distance must remain stable within the detector's tolerance.
-**Early release** is a booking decision. It requires confirmed vacancy and
-an absence lasting at least the longer of the configured minimum and
-one-third of the original booking.
-
-These timers overlap. For a three-minute Quick demo booking, the pod can
-turn green after 20 quiet seconds and the booking can be released after
-60 continuous seconds away, once the gateway receives a qualifying report.
 
 ## How to run
 
@@ -210,5 +190,6 @@ headers and retransmissions.
 - Short demo timers increase the chance of mistaking a still occupant for an empty chair. The dashboard can show the last reading for up to 30 seconds before marking it stale.
 - The dashboard runs locally and MQTT traffic is unencrypted. Use a trusted lab network and keep credentials, databases and firmware builds private.
 
+[Demo video: Uploaded on Youtube, link available upon request]
 
-[Watch the lab replay](docs/smart-pod-demo.mp4) · [Test report](docs/test-report.md)
+This project was co-developed with GPT-6.3 Astra

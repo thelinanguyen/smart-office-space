@@ -10,8 +10,7 @@ or Wi-Fi disconnected**.
 
 Physical tests at one desk were ran from 17 to 20 December 2026 using
 an ESP32, a PIR motion sensor, an ultrasonic distance sensor and an Ubuntu
-laptop. The [captioned replay](smart-pod-demo.mp4) reconstructs five
-bookings from recorded sensor reports and calendar events.
+laptop.
 
 ## Occupancy and booking behavior
 

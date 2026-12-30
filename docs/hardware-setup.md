@@ -19,8 +19,7 @@ Sensor reports travel over Wi-Fi.
 This table records the signal assignments. Check the actual module pin
 labels and supply requirements before wiring. Power down before rewiring.
 Keep a common ground and the ECHO voltage divider in place. Do not feed a
-5 V echo directly into GPIO26. The exact divider resistor pair was not
-recorded in this project.
+5 V echo directly into GPIO26.
 
 ## Placement
 
