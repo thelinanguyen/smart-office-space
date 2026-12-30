@@ -26,17 +26,6 @@ pod status and calendar in a web browser. The two-way arrows show that users
 can also create and cancel reservations through the dashboard. Closing the
 browser leaves the gateway running, so it can still manage bookings.
 
-## Timers (can be adjusted in developer mode)
-
-| Time | Owner | Meaning |
-| --- | --- | --- |
-| 10 min | ESP32 | Minimum quiet interval for vacancy confirmation |
-| 10 s | ESP32 | Target spacing between event-mode heartbeats |
-| Less than 15 s | Gateway | Maximum permitted gap between reports extending the same vacancy interval |
-| 30 s of silence | Gateway | Invalidate the current occupancy reading |
-| 30 s after booking start | Calendar | Default deadline for arrival in the demo, configurable independently of silence detection |
-| 3 s | Browser | Refresh interval for the dashboard |
-
 ## Reading the dashboard
 
 ![Smart Pod dashboard with physical occupancy, booking status and the reservation calendar](../dashboard_user.png)
