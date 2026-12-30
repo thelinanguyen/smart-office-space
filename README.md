@@ -1,6 +1,6 @@
-# Smart Space Booking
+# Smart Office Space
 
-**Smart Space Booking** is a prototype that checks people in
+**Smart Office Space** is a prototype that checks people in
 automatically and frees unused time when nobody arrives or someone leaves
 early. An ESP32 estimates occupancy at the desk. A Python service on an
 Ubuntu laptop manages reservations.
