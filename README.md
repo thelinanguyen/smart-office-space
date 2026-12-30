@@ -58,6 +58,7 @@ This settings can be adjusted in developer mode
 
 ![PIR and ultrasonic sensors feed an ESP32 that drives three LEDs and sends MQTT reports over Wi-Fi to an Ubuntu laptop. The Python gateway and Flask dashboard share SQLite.](docs/system-architecture.svg)
 
+
 ### Hardware
 
 ![Smart Space Booking prototype with ESP32, sensors and status LEDs](hardware.jpg)
@@ -81,6 +82,8 @@ This settings can be adjusted in developer mode
 | [Gateway](gateway/mqtt_handler.py) · Python and Paho MQTT | Checks report order, freshness and continuity before passing evidence to the [booking rules](gateway/booking.py). |
 | [Storage](gateway/database.py) · SQLite | Stores sensor reports, reservations and a history of booking decisions. |
 | [Dashboard](gateway/app.py) · Flask | Displays the calendar in Helsinki time and refreshes live status every three seconds. The gateway continues working when the browser closes. |
+
+[More details of architecture](docs/architecture.md)
 
 ## Basic workflow
 
