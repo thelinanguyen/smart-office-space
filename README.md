@@ -16,6 +16,31 @@ Reserve a slot, cancel a future booking and follow live updates.
 
 [![User dashboard with live occupancy and the reservation calendar](dashboard_user.png)](dashboard_user.png)
 
+### Reading the dashboard
+
+First, check **Physical occupancy** to see what the sensors last reported.
+The sensor health and time since the last update help us judge how recent
+and reliable that reading is. For example, **Occupied — verifying vacancy**
+means the detector previously confirmed occupancy and is now waiting to see
+whether the quiet period lasts long enough to confirm vacancy.
+
+Next, check **Booking now** to see whether the calendar has an active
+reservation. The two panels can show different results. For example, a pod
+can be **Vacant** and **Reserved** while the user still has time to arrive.
+Similarly, **Occupied** and **Unreserved** can appear together when someone
+uses the pod without a booking.
+
+Below the status panels, the calendar lists reservations for the selected
+date. Use **New reservation** to book a time slot and **Recent booking
+activity** to review changes. Selecting another date changes the schedule
+shown below. The two status panels, however, always refer to the present.
+
+The dashboard refreshes every three seconds. If reports stop arriving,
+the last reading may remain visible until it reaches the 30-second timeout.
+The dashboard then shows **Offline**, which means the current occupancy
+is unknown.
+
+
 ## Developer view
 
 [![Developer dashboard with editable timers and ESP32 confirmation](dashboard_dev.png)](dashboard_dev.png)
